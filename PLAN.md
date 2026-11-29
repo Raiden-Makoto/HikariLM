@@ -1,6 +1,6 @@
 # HikariLM plan
 
-What is coming, in order. What is already in is in the README and the release notes (5.9.9 is
+What is coming, in order. What is already in is in the README and the release notes (5.9.9v2 is
 the latest).
 
 - **v6**: LoRA files from this Mac, and LoRAs on the distilled 4B if a check shows they work.
@@ -113,6 +113,17 @@ a saved q4 model the baked layers become 8-bit; DoRA files do not load.
 - [x] **LoRA pictures through mflux's command**, `mflux-generate-flux2 --config-from-conf <json>`,
   as above. Stopping a picture ends the command too (the worker runs in a process group of its own).
 - [x] On the Mac: draw with a LoRA (with and without a reference picture), and with a tag LoRA.
+
+### Already in: 5.9.9v2 (fixes)
+
+- [x] The code editor opens `.jsonl` and `.jsonc` files.
+- [x] The MLX and picture venvs are made with Python 3.11 or newer and ask for `scipy>=1.16.3`, so
+  an old scipy 1.15.3 (which macOS 27 cannot load) is upgraded; scipy is imported once to check.
+- [x] Code editor: the open file, and project files the message names (up to 8), go with every
+  message, so the model sees what it changes; it may change several files, one block each.
+- [x] **Apply all** goes through a reply's files one by one (review, then *Save and next*).
+- [x] Apply: a block holding nearly the whole file replaces it without a model; when a model has
+  to fit an edit in, `/api/apply` sends only the file and the edit, in a context sized for both.
 
 ### v6.0.0: your own LoRA files, on the base 4B
 
