@@ -112,6 +112,35 @@ input[type="search"]:focus-visible, #browse-input:focus-visible { outline: 2px s
 #browse-list button:hover, #browse-list button:focus-visible { background: var(--hover); }
 #browse-list .up { color: var(--muted); }
 #folder-dialog .choices { margin-top: 0.6rem; }
+#lora-dialog { width: min(38rem, calc(100% - 2rem)); }
+#lora-search { width: 100%; }
+#lora-files {
+  height: 18rem;
+  margin: 0 0 0.4rem;
+  padding: 0.3rem;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+#lora-files button {
+  display: flex;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.35rem 0.6rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+#lora-files button:hover, #lora-files button:focus-visible, #lora-files button[aria-current="true"] { background: var(--hover); }
+#lora-files .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#lora-files .size, #lora-files .where { flex: none; color: var(--muted); font-size: 0.8rem; }
+#lora-files .where { display: block; flex: initial; overflow-wrap: anywhere; }
+#lora-dialog .choices { margin-top: 0.6rem; display: flex; gap: 0.5rem; flex-wrap: wrap; }
 #files .note { margin: 0; min-height: 1.3rem; }
 .files-body { flex: 1; min-height: 0; display: flex; gap: 0.75rem; }
 #file-list {

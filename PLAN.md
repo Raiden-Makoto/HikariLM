@@ -3,7 +3,7 @@
 What is coming, in order. What is already in is in the README and the release notes (5.9.9v2 is
 the latest).
 
-- **v6**: LoRA files from this Mac, and LoRAs on the distilled 4B if a check shows they work.
+- **v6**: LoRA files from this Mac (6.0.0-alpha), on the base 4B only.
 
 ## Recommended models
 
@@ -88,7 +88,7 @@ Found while building them, and worth knowing before changing them:
 
 ## More LoRAs (v6)
 
-LoRA files from this Mac, and whether LoRAs work on the distilled 4B. Hugging Face LoRAs on the base 4B are already in. A picture with a LoRA is drawn by
+LoRA files from this Mac, on the base 4B. Hugging Face LoRAs on the base 4B are already in. A picture with a LoRA is drawn by
 mflux's own command, `mflux-generate-flux2` (`mflux-generate-flux2-edit` with reference pictures),
 from a JSON config passed with `--config-from-conf`, the way LoRAs were tried with mflux; it loads
 the model with the LoRA for each picture. mflux bakes a LoRA into the model when it loads, and on
@@ -125,28 +125,20 @@ a saved q4 model the baked layers become 8-bit; DoRA files do not load.
 - [x] Apply: a block holding nearly the whole file replaces it without a model; when a model has
   to fit an edit in, `/api/apply` sends only the file and the edit, in a context sized for both.
 
-### v6.0.0: your own LoRA files, on the base 4B
+### v6.0.0-alpha: your own LoRA files, on the base 4B (not released)
 
-- [ ] *Add a LoRA…* in the LoRAs part of Settings: pick a `.safetensors` (from the `/setup/lora` page, or
-  anywhere); it is copied to `~/.hikarilm/loras/`, and the same checks as for Hugging Face ones refuse what cannot
-  work on the base 4B. Its name is the file name; Remove deletes the copy.
-- [ ] The trigger word comes from the file when its trainer saved one (kohya's `ss_tag_frequency`
-  and the like in the header). A LoRA does not always have one (many style LoRAs need none), so
-  with none found there is none, and the user can type one.
-- [ ] Listed in the same picker as the Hugging Face ones; everything else as for those.
-- [ ] README, `__version__ = "6.0.0"`, tag `v6.0.0`.
+LoRAs are for FLUX.2 klein base 4B only. HikariLM does not check or offer them on the distilled
+4B; anyone who draws with one there does it at their own risk.
 
-### v6.0.0-alpha: does a LoRA work on the distilled 4B? (a check, not a release)
-
-- [ ] On the Mac: the same LoRAs (a Hugging Face one and a local one), prompts and seeds on the base
-  4B (50 steps) and the distilled 4B (4 steps), at strengths 0.5, 0.8 and 1.0; look whether the
-  distilled pictures show the LoRA as well as the base ones and stay clean (no burnt colors,
-  no mush). Try a q4 and a q8 distilled 4B, since baking makes q4 layers 8-bit.
-- [ ] Write down what was found here. If it works: v6.0.1. If not: LoRAs stay on the base 4B, and
-  the line under the picker says why.
-
-### v6.0.1: LoRAs on the distilled 4B (only if the check passes)
-
-- [ ] The picker shows for the distilled 4B too, with the strength the check found best as the
-  start. Still not on the 9B.
-- [ ] README, `__version__ = "6.0.1"`, tag `v6.0.1`.
+- [x] *Add a LoRA from this Mac…* in the LoRAs part of Settings: a dialog that searches the whole
+  Mac for `.safetensors` files by name (Spotlight's `mdfind`; the home folder is walked where there
+  is no Spotlight), or browses any folder. Only folders and `.safetensors` files are listed, and
+  only a `.safetensors` file is taken: its header has to read as safetensors and pass the same
+  checks as a Hugging Face LoRA (a LoRA, not a DoRA, made for the base 4B), and nothing in it is
+  run. Files over 4 GB are refused as whole models. It is copied to `~/.hikarilm/loras/`, so moving
+  the original does not lose it; adding the same file again is refused; Remove deletes the copy.
+- [x] The trigger word comes from the file when its trainer saved one (kohya's `ss_tag_frequency`).
+  A LoRA does not always have one, so with none found there is none, and the user can type one.
+- [x] Listed in the same picker as the Hugging Face ones, ready as soon as it is added;
+  everything else (strength, trigger word, *Prompt with tags*) as for those.
+- [ ] README, `__version__ = "6.0.0-alpha"`, tag `v6.0.0-alpha`.

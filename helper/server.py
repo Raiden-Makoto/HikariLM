@@ -116,6 +116,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == LORAS:
             self._send_json({"loras": lora.listing(), "for": lora.VARIANT})
             return
+        if urlparse(self.path).path in (LORAS + "/browse", LORAS + "/search"):
+            # LoRA files from this Mac: folders and .safetensors files only, by name and size.
+            query = parse_qs(urlparse(self.path).query)
+            try:
+                if self.path.startswith(LORAS + "/browse"):
+                    self._send_json(lora.browse(query.get("path", [""])[0]))
+                else:
+                    self._send_json(lora.search(query.get("q", [""])[0]))
+            except ValueError as error:
+                self._send_json({"error": str(error)}, status=400)
+            return
         if self.path.startswith("/api/context?"):
             model = parse_qs(urlparse(self.path).query).get("model", [""])[0]
             out = {"model": model}
@@ -329,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
         if urlparse(self.path).path == "/api/transcribe":
             self._transcribe()
             return
-        if self.path in (LORAS, LORAS + "/trigger", LORAS + "/tags", LORAS + "/remove"):
+        if self.path in (LORAS, LORAS + "/trigger", LORAS + "/tags", LORAS + "/remove", LORAS + "/local"):
             self._loras()
             return
         if self.path not in ("/api/chat", "/api/describe", "/api/rewrite", "/api/apply"):
@@ -920,6 +931,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"lora": lora.set_trigger(str(body.get("id") or ""), body.get("trigger"))})
             elif self.path.endswith("/tags"):
                 self._send_json({"lora": lora.set_tags(str(body.get("id") or ""), body.get("tags"))})
+            elif self.path.endswith("/local"):
+                if body.get("add") is True:
+                    added = lora.add_local(str(body.get("path") or ""))
+                    self._send_json({"lora": added, "loras": lora.listing()})
+                else:
+                    self._send_json({"found": lora.inspect(Path(str(body.get("path") or "")))})
             elif self.path.endswith("/remove"):
                 self._send_json({"removed": lora.remove(str(body.get("id") or ""))})
             else:

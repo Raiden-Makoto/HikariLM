@@ -289,7 +289,7 @@ for picture in pictures:
 
     <section class="setup-step">
       <h2><span class="setup-number">10</span> Draw with it in HikariLM</h2>
-      <p>Upload the <code>.safetensors</code> file to a Hugging Face repo of your own, then add it in Settings, under LoRAs, by its repo name, and pick it under Options when drawing with FLUX.2 klein base 4B. Adding the file straight from this Mac comes in HikariLM 6.0.</p>
+      <p>In Settings, under LoRAs, press <em>Add a LoRA from this Mac…</em>, search for <code>zq-usagi</code> (or browse to its folder), and add it; HikariLM copies it into <code>~/.hikarilm/loras</code>. Or upload it to a Hugging Face repo of your own and add it by the repo's name. Pick it under Options when drawing with FLUX.2 klein base 4B.</p>
       <ul>
         <li><strong>Trigger word</strong>: type it for the LoRA in Settings, and HikariLM puts it in front of your prompt, so <code>riding a bicycle along a seaside road</code> is enough. Leave it empty for a LoRA that has none.</li>
         <li><strong>Prompt with tags</strong>: turn it on for a LoRA captioned in tags. Then <em>Make tags</em>, by Options, turns your sentence into tags with the model under Settings, <em>Make tags with</em>, if you have one; or write the tags yourself.</li>

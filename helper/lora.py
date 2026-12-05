@@ -1,4 +1,4 @@
-"""LoRAs from Hugging Face, drawn on FLUX.2 klein base 4B.
+"""LoRAs from Hugging Face or from this Mac, drawn on FLUX.2 klein base 4B.
 
 The user names a repo; it is looked up on the Hugging Face API, the LoRA file in it is
 picked and checked, and it is kept in ~/.hikarilm/loras.json with its trigger word. It is
@@ -7,17 +7,26 @@ Face cache. mflux bakes it into the model when the model loads.
 
 Hugging Face is asked with curl, which every Mac has: Python from python.org cannot open
 HTTPS until its certificates are installed.
+
+A LoRA file from this Mac can be anywhere, so the page can search the whole Mac (Spotlight) or
+browse any folder for one. Only a .safetensors file is taken, and only after its header reads as
+safetensors and as a LoRA for the base 4B: nothing in it is run or loaded here. It is copied to
+~/.hikarilm/loras/, so moving or deleting the original does not lose it; Remove deletes the copy.
 """
 
 from __future__ import annotations
 
+import filecmp
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from helper import flux, store
@@ -36,6 +45,11 @@ STEP_FILE = re.compile(r"_\d{6,}\.safetensors$")
 DOUBLE = re.compile(r"(?<!single_)(?:double_blocks|transformer_blocks)[._](\d+)[._]")
 SINGLE = re.compile(r"(?:single_blocks|single_transformer_blocks)[._](\d+)[._]")
 WIDTH_4B, WIDTH_9B = 3072, 4096
+MAX_LOCAL = 4_000_000_000     # bytes: a LoRA file is far smaller; larger is a model, not a LoRA
+LOCAL_NAME = re.compile(r"^[^/\\\x00]{1,200}\.safetensors$")
+FOUND = 300                   # files a search lists at most
+SEARCH_SECONDS = 8
+SKIP = {"node_modules", "__pycache__", "venv", ".git", "Library", ".Trash"}
 
 
 class LoraError(ValueError):
@@ -233,11 +247,18 @@ def saved() -> list[dict]:
         return []
     out = []
     for item in data.get("loras") or [] if isinstance(data, dict) else []:
-        try:
-            repo, file = parse(f"{item['repo']}:{item['file']}")
-        except (KeyError, TypeError, LoraError):
-            continue
-        out.append({"repo": repo, "file": file, "id": f"{repo}:{file}",
+        if isinstance(item, dict) and item.get("local") is True:
+            file = str(item.get("file") or "")
+            if not LOCAL_NAME.match(file):
+                continue
+            repo, lora_id = "", "local:" + file
+        else:
+            try:
+                repo, file = parse(f"{item['repo']}:{item['file']}")
+            except (KeyError, TypeError, LoraError):
+                continue
+            lora_id = f"{repo}:{file}"
+        out.append({"repo": repo, "file": file, "id": lora_id, "local": not repo,
                     "trigger": clean_trigger(item.get("trigger")), "tags": item.get("tags") is True,
                     "note": str(item.get("note") or "")[:400],
                     "size": int(item.get("size") or 0) if str(item.get("size") or "0").isdigit() else 0})
@@ -250,7 +271,7 @@ def _write(items: list[dict]) -> None:
     fd, temp = tempfile.mkstemp(dir=folder, prefix=".loras.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump({"loras": [{key: item[key] for key in ("repo", "file", "trigger", "tags", "note", "size")}
+            json.dump({"loras": [{key: item.get(key) for key in ("repo", "file", "local", "trigger", "tags", "note", "size")}
                                  for item in items]}, handle, indent=2)
         os.replace(temp, _path())
     except BaseException:
@@ -271,7 +292,8 @@ def add(found: dict) -> dict:
     """Keep a looked-up LoRA. One that cannot be drawn is never kept."""
     if found.get("error"):
         raise LoraError(found["error"])
-    item = {"repo": found["repo"], "file": found["file"], "id": found["id"], "trigger": clean_trigger(found.get("trigger")),
+    item = {"repo": found["repo"], "file": found["file"], "id": found["id"], "local": False,
+            "trigger": clean_trigger(found.get("trigger")),
             "tags": False, "note": found.get("note") or "", "size": int(found.get("size") or 0)}
     with _lock:
         items = [entry for entry in saved() if entry["id"] != item["id"]] + [item]
@@ -301,20 +323,172 @@ def set_tags(lora_id: str, tags) -> dict:
 
 
 def remove(lora_id: str) -> bool:
+    """Take a LoRA off the list. A file from this Mac was copied in, and the copy goes too; a
+    Hugging Face download stays in its cache."""
     with _lock:
         items = saved()
         kept = [item for item in items if item["id"] != lora_id]
         if len(kept) != len(items):
             _write(kept)
+            for item in items:
+                if item["id"] == lora_id and item.get("local"):
+                    (local_folder() / item["file"]).unlink(missing_ok=True)
         return len(kept) != len(items)
+
+
+# --- files from this Mac ------------------------------------------------------------
+
+def local_folder() -> Path:
+    return store.home() / "loras"
+
+
+def _is_safetensors(path: Path) -> bool:
+    return path.suffix.lower() == ".safetensors"
+
+
+def inspect(path: Path) -> dict:
+    """What a .safetensors file on this Mac is, read from its header alone: its size, trigger
+    word, and "error" when it is not a LoRA that draws on the base 4B."""
+    out = {"path": str(path), "name": path.name, "size": 0, "trigger": "", "error": ""}
+    if not _is_safetensors(path):
+        out["error"] = "Only .safetensors files can be added."
+        return out
+    try:
+        out["size"] = path.stat().st_size
+        if out["size"] > MAX_LOCAL:
+            out["error"] = "It is far too big for a LoRA: it is likely a whole model."
+            return out
+        header = _local_header(path)
+    except (OSError, ValueError, struct.error, UnicodeDecodeError):
+        out["error"] = "It is not a safetensors file HikariLM can read."
+        return out
+    if not isinstance(header, dict):
+        out["error"] = "It is not a safetensors file HikariLM can read."
+        return out
+    out["error"] = check_header(header)
+    out["trigger"] = trigger_of({}, header.get("__metadata__") or {})
+    return out
+
+
+def add_local(raw: str) -> dict:
+    """Copy a LoRA file from anywhere on this Mac into ~/.hikarilm/loras/ and keep it."""
+    path = Path(os.path.expanduser(str(raw or "").strip()))
+    if not str(raw or "").strip() or not path.is_absolute():
+        raise LoraError("Pick a .safetensors file.")
+    if not _is_safetensors(path):
+        raise LoraError("Only .safetensors files can be added as LoRAs.")
+    if not path.is_file():
+        raise LoraError(f"There is no file at {path}.")
+    found = inspect(path)
+    if found["error"]:
+        raise LoraError(found["error"])
+    folder = local_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    with _lock:
+        items = saved()
+        for item in items:
+            copy = folder / item["file"]
+            if item.get("local") and copy.is_file() and copy.stat().st_size == found["size"] \
+                    and filecmp.cmp(copy, path, shallow=False):
+                raise LoraError(f"That LoRA is already added, as {copy.stem}.")
+        taken = {item["file"] for item in items if item.get("local")} | {p.name for p in folder.iterdir()}
+        name, stem, n = path.name, path.stem, 2
+        while name in taken:
+            name, n = f"{stem}-{n}.safetensors", n + 1
+        fd, temp = tempfile.mkstemp(dir=folder, prefix=".copy.", suffix=".tmp")
+        os.close(fd)
+        try:
+            shutil.copyfile(path, temp)
+            os.replace(temp, folder / name)
+        except BaseException:
+            Path(temp).unlink(missing_ok=True)
+            raise
+        item = {"repo": "", "file": name, "id": "local:" + name, "local": True, "trigger": clean_trigger(found["trigger"]),
+                "tags": False, "note": f"From this Mac: {path}"[:400], "size": found["size"]}
+        _write(items + [item])
+    return item
+
+
+def browse(raw: object) -> dict:
+    """The folders in one folder, and the .safetensors files in it with their sizes. Other files
+    are not listed: only a .safetensors file can be a LoRA here."""
+    from helper import workspace
+
+    here = workspace.open_root(raw if isinstance(raw, str) and raw.strip() else "~")
+    folders, files = [], []
+    try:
+        with os.scandir(here) as entries:
+            for entry in entries:
+                try:
+                    if entry.is_dir() and not entry.name.startswith("."):
+                        folders.append(entry.name)
+                    elif entry.is_file() and _is_safetensors(Path(entry.name)):
+                        files.append({"name": entry.name, "path": entry.path, "size": entry.stat().st_size})
+                except OSError:
+                    continue
+    except OSError as error:
+        raise LoraError(f"Cannot list {here}: {error.strerror or error}.") from None
+    folders.sort(key=str.lower)
+    files.sort(key=lambda item: item["name"].lower())
+    return {"path": str(here), "parent": None if here.parent == here else str(here.parent), "home": str(Path.home()),
+            "folders": folders[:1000], "files": files[:1000]}
+
+
+def _ours(path: str) -> bool:
+    """Files HikariLM keeps itself, or whole models in the Hugging Face cache's blobs."""
+    from helper import engine
+
+    return path.startswith((str(local_folder()) + os.sep, str(engine.hub()) + os.sep))
+
+
+def search(text: str = "") -> dict:
+    """.safetensors files anywhere on this Mac whose name has `text` in it (all of them when it
+    is empty), newest first. Spotlight finds them on a Mac; elsewhere the home folder is walked."""
+    text = " ".join(str(text or "").split())[:100]
+    found: list[str] = []
+    how = "spotlight"
+    if sys.platform == "darwin" and shutil.which("mdfind"):
+        query = "kMDItemFSName == '*.safetensors'c"
+        if text:
+            query = f"({query}) && (kMDItemFSName == '*{text.replace(chr(39), '')}*'c)"
+        try:
+            done = subprocess.run(["mdfind", query], capture_output=True, text=True, timeout=SEARCH_SECONDS)
+            found = [line for line in done.stdout.splitlines() if line.strip()]
+        except (OSError, subprocess.SubprocessError):
+            found = []
+    else:
+        how = "walk"
+        deadline = time.monotonic() + SEARCH_SECONDS
+        for top, dirs, files in os.walk(Path.home()):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d not in SKIP]
+            found += [os.path.join(top, f) for f in files
+                      if f.lower().endswith(".safetensors") and text.lower() in f.lower()]
+            if time.monotonic() > deadline or len(found) > 5 * FOUND:
+                break
+    out = []
+    for raw_path in found:
+        if _ours(raw_path) or not raw_path.lower().endswith(".safetensors"):
+            continue
+        try:
+            stat = os.stat(raw_path)
+        except OSError:
+            continue
+        if stat.st_size <= MAX_LOCAL:
+            out.append({"name": os.path.basename(raw_path), "path": raw_path, "size": stat.st_size, "time": stat.st_mtime})
+    out.sort(key=lambda item: -item["time"])
+    return {"files": out[:FOUND], "cut": len(out) > FOUND, "how": how}
 
 
 # --- downloaded ---------------------------------------------------------------------
 
 def local_file(item: dict) -> Path | None:
-    """The LoRA's file in the Hugging Face cache, once it is downloaded in full."""
+    """The LoRA's file: the copy in ~/.hikarilm/loras/, or in the Hugging Face cache once it
+    is downloaded in full."""
     from helper import engine
 
+    if item.get("local"):
+        path = local_folder() / item["file"]
+        return path if path.is_file() else None
     folder = engine.hub() / ("models--" + item["repo"].replace("/", "--"))
     if engine.downloading(folder):
         return None
@@ -336,8 +510,10 @@ def listing() -> list[dict]:
     out = []
     for item in saved():
         path = local_file(item)
-        entry = {**item, "label": item["repo"].split("/")[-1], "ready": False, "error": "",
-                 "command": f"{DOWNLOAD}{item['repo']} {item['file']}"}
+        local = item.get("local")
+        entry = {**item, "label": Path(item["file"]).stem if local else item["repo"].split("/")[-1],
+                 "ready": False, "error": "" if path or not local else "Its copy in ~/.hikarilm/loras is gone.",
+                 "command": "" if local else f"{DOWNLOAD}{item['repo']} {item['file']}"}
         if path:
             try:
                 entry["error"] = check_header(_local_header(path))

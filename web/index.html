@@ -186,6 +186,28 @@
     </div>
   </div>
 
+  <dialog id="lora-dialog" aria-labelledby="lora-dialog-title">
+    <div class="dialog-head">
+      <h2 id="lora-dialog-title">Add a LoRA from this Mac</h2>
+      <button class="icon-button" id="close-lora-dialog" type="button" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18"/>
+        </svg>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <p class="note">Only .safetensors files are listed and taken. The file is checked, then copied into <code>~/.hikarilm/loras</code>.</p>
+      <input id="lora-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search this Mac by file name, or type a folder's path" aria-label="Search this Mac for a LoRA file">
+      <p id="lora-path" class="browse-path"></p>
+      <ul id="lora-files" aria-label="Folders and .safetensors files"></ul>
+      <p class="note" id="lora-pick-note" role="status"></p>
+      <div class="choices">
+        <button class="choice" type="button" id="lora-home">Home</button>
+        <button class="choice" type="button" id="lora-everywhere">Every .safetensors on this Mac</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="folder-dialog" aria-labelledby="folder-title">
     <div class="dialog-head">
       <h2 id="folder-title">Choose a folder</h2>
@@ -387,11 +409,12 @@
       </div>
       <div class="setting" id="lora-setting">
         <span class="setting-label">LoRAs</span>
-        <p class="note">Add-ons that teach FLUX.2 klein a style, a character or an object. They draw on FLUX.2 klein base 4B: pick one under Options. Add one by its Hugging Face repo. <a href="/setup/lora">How to make one</a></p>
+        <p class="note">Add-ons that teach FLUX.2 klein a style, a character or an object. They draw on FLUX.2 klein base 4B: pick one under Options. Add one by its Hugging Face repo, or a .safetensors file from anywhere on this Mac. <a href="/setup/lora">How to make one</a></p>
         <form class="lora-add" id="lora-add">
           <input class="lora-input" id="lora-repo" type="text" placeholder="user/name, as on Hugging Face" aria-label="LoRA repo on Hugging Face" autocomplete="off" spellcheck="false">
           <button class="choice" type="submit">Look up</button>
         </form>
+        <p class="note"><button class="choice" id="lora-local" type="button">Add a LoRA from this Mac…</button></p>
         <div class="lora-found" id="lora-found" role="status"></div>
         <ul class="lora-list" id="lora-list"></ul>
         <p class="note" id="lora-empty">None added yet.</p>

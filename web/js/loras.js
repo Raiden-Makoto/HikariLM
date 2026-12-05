@@ -91,13 +91,13 @@ function loraItem(item) {
   const head = document.createElement("div");
   head.className = "lora-head";
   const name = document.createElement("strong");
-  name.textContent = item.repo;
+  name.textContent = item.local ? item.label : item.repo;
   const size = document.createElement("span");
   size.textContent = item.size ? megabytes(item.size) : "";
   head.append(name, size);
-  box.append(head, paragraph(item.file, "lora-file"));
+  box.append(head, paragraph(item.local ? "From this Mac, kept in ~/.hikarilm/loras/" + item.file : item.file, "lora-file"));
   if (item.error) box.append(paragraph(item.error, "lora-bad"));
-  else if (item.ready) box.append(paragraph("Downloaded and ready. Pick it under Options when drawing with FLUX.2 klein base 4B."));
+  else if (item.ready) box.append(paragraph((item.local ? "Ready. " : "Downloaded and ready. ") + "Pick it under Options when drawing with FLUX.2 klein base 4B."));
   else box.append(paragraph("Not downloaded yet. In Terminal:"), commandLine(item.command));
   if (item.note) box.append(paragraph(item.note, "note"));
   const trigger = document.createElement("label");
@@ -131,7 +131,8 @@ function loraItem(item) {
   remove.type = "button";
   remove.className = "choice";
   remove.textContent = "Remove";
-  remove.title = "Take it off the list. The download stays in the Hugging Face cache.";
+  remove.title = item.local ? "Take it off the list and delete its copy in ~/.hikarilm/loras. The file you added it from stays where it is."
+    : "Take it off the list. The download stays in the Hugging Face cache.";
   remove.addEventListener("click", () => removeLora(item));
   actions.append(remove);
   box.append(trigger, tags, actions);
@@ -256,8 +257,150 @@ async function addLora(id) {
   showList();
 }
 
+// --- a LoRA file from this Mac --------------------------------------------------------
+// It can be anywhere, so the dialog browses any folder and searches the whole Mac
+// (Spotlight). Only folders and .safetensors files are listed; the helper checks the
+// file's header and copies it into ~/.hikarilm/loras before it is kept.
+
+const dialog = () => document.querySelector("#lora-dialog");
+const fileList = () => document.querySelector("#lora-files");
+const pickNote = () => document.querySelector("#lora-pick-note");
+let here = "";
+let searchTimer = null;
+let searchTurn = 0;
+
+function row(content, act) {
+  const item = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.append(...content);
+  button.addEventListener("click", () => act(button));
+  item.append(button);
+  return item;
+}
+
+const span = (text, className) => {
+  const element = document.createElement("span");
+  element.className = className;
+  element.textContent = text;
+  return element;
+};
+
+function fileRow(file, showWhere) {
+  const name = span(file.name, "name");
+  if (showWhere) name.append(span(file.path.slice(0, file.path.length - file.name.length - 1), "where"));
+  return row([name, span(megabytes(file.size), "size")], (button) => pickFile(file, button));
+}
+
+async function browseTo(path) {
+  // Browsing and searching share one turn: only the newest list is shown.
+  const turn = ++searchTurn;
+  pickNote().textContent = "";
+  let body;
+  try {
+    body = await (await fetch("/api/loras/browse?" + new URLSearchParams({ path }))).json();
+  } catch (error) {
+    if (turn === searchTurn) pickNote().textContent = "Could not reach the helper.";
+    return;
+  }
+  if (turn !== searchTurn) return;
+  if (body.error) {
+    pickNote().textContent = plainError(body.error);
+    return;
+  }
+  here = body.path;
+  document.querySelector("#lora-path").textContent = body.path;
+  const rows = [];
+  if (body.parent) rows.push(row([span("↑  Up one folder", "name")], () => browseTo(body.parent)));
+  for (const folder of body.folders) rows.push(row([span("📁 " + folder, "name")], () => browseTo(body.path.replace(/\/$/, "") + "/" + folder)));
+  for (const file of body.files) rows.push(fileRow(file, false));
+  fileList().replaceChildren(...rows);
+  pickNote().textContent = body.files.length ? "" : "No .safetensors files in this folder.";
+}
+
+async function searchMac(text) {
+  const turn = ++searchTurn;
+  pickNote().textContent = text ? "Searching this Mac for “" + text + "”…" : "Looking for every .safetensors on this Mac…";
+  let body;
+  try {
+    body = await (await fetch("/api/loras/search?" + new URLSearchParams({ q: text }))).json();
+  } catch (error) {
+    pickNote().textContent = "Could not reach the helper.";
+    return;
+  }
+  if (turn !== searchTurn) return;
+  document.querySelector("#lora-path").textContent = text ? "On this Mac, named like “" + text + "”" : "Every .safetensors on this Mac";
+  fileList().replaceChildren(...(body.files || []).map((file) => fileRow(file, true)));
+  pickNote().textContent = !(body.files || []).length ? "None found." :
+    (body.cut ? "The newest " + body.files.length + " are shown; type more of the name to narrow it." : "");
+}
+
+async function pickFile(file, button) {
+  for (const other of fileList().querySelectorAll("button")) other.removeAttribute("aria-current");
+  button.setAttribute("aria-current", "true");
+  pickNote().textContent = "Checking " + file.name + "…";
+  let found;
+  try {
+    found = (await post("/api/loras/local", { path: file.path })).found;
+  } catch (error) {
+    pickNote().textContent = plainError(error.message);
+    return;
+  }
+  if (found.error) {
+    pickNote().textContent = file.name + ": " + found.error;
+    return;
+  }
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "choice";
+  add.textContent = "Add";
+  add.addEventListener("click", async () => {
+    add.disabled = true;
+    add.textContent = "Copying…";
+    try {
+      const answer = await post("/api/loras/local", { path: file.path, add: true });
+      loras = answer.loras || loras;
+    } catch (error) {
+      pickNote().textContent = plainError(error.message);
+      return;
+    }
+    fillPicker();
+    showList();
+    dialog().close();
+    document.querySelector("#lora-found").replaceChildren(paragraph("Added " + file.name + ". It is ready to pick under Options."));
+  });
+  pickNote().replaceChildren(file.name + " is a LoRA for FLUX.2 klein base 4B (" + megabytes(found.size) + ")" +
+    (found.trigger ? ", trigger word " + found.trigger + ". " : ", with no trigger word saved in it. "), add);
+}
+
+function openLoraDialog() {
+  document.querySelector("#lora-search").value = "";
+  dialog().showModal();
+  browseTo(here || "~");
+}
+
 // Listeners and first steps, run by main.js once every part is loaded.
 export function start() {
+  document.querySelector("#lora-local").addEventListener("click", openLoraDialog);
+  document.querySelector("#close-lora-dialog").addEventListener("click", () => dialog().close());
+  document.querySelector("#lora-home").addEventListener("click", () => {
+    document.querySelector("#lora-search").value = "";
+    browseTo("~");
+  });
+  document.querySelector("#lora-everywhere").addEventListener("click", () => searchMac(""));
+  document.querySelector("#lora-search").addEventListener("input", (event) => {
+    clearTimeout(searchTimer);
+    const text = event.target.value.trim();
+    if (/^[~/]/.test(text)) return;
+    searchTimer = setTimeout(() => (text.length >= 2 ? searchMac(text) : browseTo(here || "~")), 300);
+  });
+  document.querySelector("#lora-search").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    const text = event.target.value.trim();
+    if (/^[~/]/.test(text)) browseTo(text);
+    else if (text) searchMac(text);
+  });
   document.querySelector("#lora-add").addEventListener("submit", (event) => {
     event.preventDefault();
     const text = document.querySelector("#lora-repo").value.trim();
