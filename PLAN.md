@@ -1,6 +1,6 @@
 # HikariLM plan
 
-What is coming, in order. What is already in is in the README and the release notes (5.9.9v2 is
+What is coming, in order. What is already in is in the README and the release notes (6.0.0-alpha is
 the latest).
 
 - **v6**: LoRA files from this Mac (6.0.0-alpha), on the base 4B only.
@@ -125,7 +125,7 @@ a saved q4 model the baked layers become 8-bit; DoRA files do not load.
 - [x] Apply: a block holding nearly the whole file replaces it without a model; when a model has
   to fit an edit in, `/api/apply` sends only the file and the edit, in a context sized for both.
 
-### v6.0.0-alpha: your own LoRA files, on the base 4B (not released)
+### Already in: 6.0.0-alpha (your own LoRA files, on the base 4B; JoyCaption)
 
 LoRAs are for FLUX.2 klein base 4B only. HikariLM does not check or offer them on the distilled
 4B; anyone who draws with one there does it at their own risk.
@@ -168,4 +168,4 @@ LoRAs are for FLUX.2 klein base 4B only. HikariLM does not check or offer them o
   the card warns).
 - [ ] On the Mac: `hikarilm joycaption`, then caption a few pictures with it, in *Read pictures
   with* and with `make_captions.py`.
-- [ ] README, `__version__ = "6.0.0-alpha"`, tag `v6.0.0-alpha`.
+- [x] README, `__version__ = "6.0.0-alpha"`, tag `v6.0.0-alpha`.

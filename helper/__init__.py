@@ -1,3 +1,3 @@
 """Local helper for HikariLM. Standard library only."""
 
-__version__ = "5.9.9v2"
+__version__ = "6.0.0-alpha"
