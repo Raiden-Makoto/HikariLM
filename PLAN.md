@@ -1,6 +1,6 @@
 # HikariLM plan
 
-What is coming, in order. What is already in is in the README and the release notes (6.0.0-alpha is
+What is coming, in order. What is already in is in the README and the release notes (6.0.1-alpha is
 the latest).
 
 - **v6**: LoRA files from this Mac (6.0.0-alpha), on the base 4B only.
@@ -151,9 +151,8 @@ LoRAs are for FLUX.2 klein base 4B only. HikariLM does not check or offer them o
   0.9, 512 new tokens).
 - [x] **HikariLM converts JoyCaption itself** (`hikarilm joycaption`, `helper/joycaption_convert.py`):
   it downloads the original, `fancyfeast/llama-joycaption-beta-one-hf-llava` (about 16 GB), and
-  converts it with the MLX venv's stock mlx-vlm in `~/.hikarilm/models`: the language model to 4-bit,
-  8-bit or full precision (bf16), as the user picks (`--bits`, or asked), in `JoyCaption-Beta-One-4bit`,
-  `-8bit` or `-bf16`; mlx-vlm keeps the vision tower and projector as they are. Copies made by
+  converts it with the MLX venv's stock mlx-vlm to 8-bit in `~/.hikarilm/models/JoyCaption-Beta-One-8bit`
+  (the language model; mlx-vlm keeps the vision tower and projector as they are). Copies made by
   others are not used, and the start window and Settings say so: mlx-lm ones (`enet45/…`) dropped
   the vision tower, `n0kovo/…-mlx-8Bit` dropped the llama3 scaling and changed the makers' template,
   and n-Arno's declare `llava_joycaption`, which only his mlx-vlm fork loads.
@@ -170,3 +169,10 @@ LoRAs are for FLUX.2 klein base 4B only. HikariLM does not check or offer them o
 - [ ] On the Mac: `hikarilm joycaption`, then caption a few pictures with it, in *Read pictures
   with* and with `make_captions.py`.
 - [x] README, `__version__ = "6.0.0-alpha"`, tag `v6.0.0-alpha`.
+
+### Already in: 6.0.1-alpha (fixes)
+
+- [x] `hikarilm joycaption` no longer converts to 8-bit only: the user picks 4-bit, 8-bit or full
+  precision (bf16) with `--bits 4`, `8` or `full`, or is asked. Each goes in its own folder,
+  `JoyCaption-Beta-One-4bit`, `-8bit` or `-bf16`.
+- [x] `__version__ = "6.0.1-alpha"`, tag `v6.0.1-alpha`.
