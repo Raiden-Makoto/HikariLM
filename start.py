@@ -211,10 +211,23 @@ def update_here(args) -> None:
                               "--port", str(args.port), "--no-browser"])
 
 
+def convert_joycaption() -> None:
+    """Download JoyCaption from its makers and convert it with the MLX venv's mlx-vlm."""
+    import subprocess
+
+    from helper import engine
+
+    if not engine.prepare(say):
+        sys.exit("MLX could not be set up, so JoyCaption cannot be converted.")
+    code = subprocess.call([str(engine.python()), "-m", "helper.joycaption_convert"], cwd=ROOT)
+    if code:
+        sys.exit(code)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="hikarilm", description="Run HikariLM.")
     parser.add_argument("action", nargs="?", default="start",
-                        choices=("start", "stop", "restart", "status", "log", "update"))
+                        choices=("start", "stop", "restart", "status", "log", "update", "joycaption"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("HIKARILM_PORT", "8787")))
     parser.add_argument("--host", default=os.environ.get("HIKARILM_HOST", "127.0.0.1"))
     parser.add_argument("--no-browser", action="store_true", help="do not open the page")
@@ -253,6 +266,9 @@ def main() -> None:
         return
     if args.action == "update":
         update_here(args)
+        return
+    if args.action == "joycaption":
+        convert_joycaption()
         return
     if not args.after:
         install_command()

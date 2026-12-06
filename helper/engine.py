@@ -423,8 +423,9 @@ def names() -> list[str]:
 
 
 def captioners() -> tuple[list[str], list[str]]:
-    """The JoyCaption copies that can read pictures, and notes on any that cannot (an mlx-lm
-    conversion has no vision tower). They are captioners, never chat models."""
+    """HikariLM's own JoyCaption conversions, and a note on each copy made by someone else (they
+    lose the vision tower, the llama3 RoPE scaling or the makers' template). They are captioners,
+    never chat models."""
     from helper import joycaption
 
     ready, notes = [], []
@@ -432,14 +433,11 @@ def captioners() -> tuple[list[str], list[str]]:
         config = _config(folder)
         if not joycaption.is_captioner(name, config):
             continue
-        refusal = joycaption.cannot_load(config)
-        if refusal:
-            notes.append(f"{name} {refusal} Get {joycaption.SUGGESTED} instead.")
-        elif joycaption.can_see(config):
+        if joycaption.ours(config):
             ready.append(name)
         else:
-            notes.append(f"{name} was converted without its vision part (mlx-lm), so it cannot see pictures. Get one "
-                         f"converted with mlx-vlm, such as {joycaption.SUGGESTED}.")
+            notes.append(f"{name} was converted by someone else and is not used. Convert JoyCaption from its "
+                         f"makers' original instead, in Terminal:  {joycaption.GET}")
     return ready, notes
 
 

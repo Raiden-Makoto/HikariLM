@@ -149,17 +149,23 @@ LoRAs are for FLUX.2 klein base 4B only. HikariLM does not check or offer them o
   picture, with the Space's "used by a text-to-image model" and "do not mention resolution"
   options; *Danbooru tag list* for tag captions), and the card's sampling (temperature 0.6, top_p
   0.9, 512 new tokens).
-- [x] Only mlx-vlm copies can see (`n0kovo/llama-joycaption-beta-one-hf-llava-mlx-8Bit`, 9.1 GB, has
-  the vision tower). mlx-lm copies (`enet45/…-mlx-4Bit`, `-8Bit`) dropped it; the start window and
-  Settings name any that is downloaded and say which to get.
-- [x] One `<bos>` only, for every vision model: mlx-vlm adds one when tokenizing (all but the
-  Gemma family) and a Llama 3.1 template writes one too; two make JoyCaption caption worse, its
-  makers warn. The worker drops the template's when the tokenizer adds its own.
+- [x] **HikariLM converts JoyCaption itself** (`hikarilm joycaption`, `helper/joycaption_convert.py`):
+  it downloads the original, `fancyfeast/llama-joycaption-beta-one-hf-llava` (about 16 GB), and
+  converts it with the MLX venv's stock mlx-vlm to 8-bit in `~/.hikarilm/models/JoyCaption-Beta-One-8bit`
+  (the language model; mlx-vlm keeps the vision tower and projector as they are). Copies made by
+  others are not used, and the start window and Settings say so: mlx-lm ones (`enet45/…`) dropped
+  the vision tower, `n0kovo/…-mlx-8Bit` dropped the llama3 scaling and changed the makers' template,
+  and n-Arno's declare `llava_joycaption`, which only his mlx-vlm fork loads.
 - [x] **Llama 3.1's RoPE scaling put back.** mlx-vlm 0.8.3's llava builds plain RoPE and refuses
-  a `llama3` `rope_scaling` in its config, so the n0kovo copy has the block removed and ran with
-  35 of its 64 frequency bands wrong. The worker (and `make_captions.py`) puts mlx-vlm's own
-  `Llama3RoPE` on every layer of a JoyCaption, with the config's scaling or Llama 3.1's (factor 8,
-  base 500000, original 8192); its frequencies match transformers' llama3 formula exactly.
-  Copies mlx-vlm cannot load at all are named, with what to get: n-Arno's (model type
-  `llava_joycaption`, for a fork) and any `llava` copy that kept its llama3 `rope_scaling`.
+  the original's `llama3` `rope_scaling`, and without it 35 of the 64 frequency bands are wrong.
+  The conversion reads a copy of the config without it and keeps it as `hikarilm_rope_scaling`;
+  the worker (and `make_captions.py`) puts mlx-vlm's own `Llama3RoPE` on every layer with it. Its
+  frequencies match transformers' llama3 formula exactly.
+- [x] **Prompted the way the model card does it**: the makers' own chat template, given the
+  messages as plain text. mlx-vlm's llava format makes the content a list with an image part, which
+  that template cannot take (`'list object' has no attribute 'replace'`); it puts the picture's
+  token in itself and writes no `<bos>`, so tokenizing adds the one (two make it caption worse,
+  the card warns).
+- [ ] On the Mac: `hikarilm joycaption`, then caption a few pictures with it, in *Read pictures
+  with* and with `make_captions.py`.
 - [ ] README, `__version__ = "6.0.0-alpha"`, tag `v6.0.0-alpha`.

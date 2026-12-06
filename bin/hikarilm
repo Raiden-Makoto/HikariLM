@@ -1,5 +1,5 @@
 #!/bin/sh
-# The hikarilm command: hikarilm start | stop | restart | status | log | update
+# The hikarilm command: hikarilm start | stop | restart | status | log | update | joycaption
 # The first ./start.sh links it into ~/.local/bin, so it works from any folder.
 self=$0
 while [ -L "$self" ]; do

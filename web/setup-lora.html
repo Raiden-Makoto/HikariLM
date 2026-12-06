@@ -123,7 +123,7 @@
       <h3>Drafts for every picture, with a model that can see</h3>
       <p>Writing thirty captions by hand is slow; a model that can see can draft them, and you fix each one after. Save this as <code>make_captions.py</code> in the LoRA's folder. It writes a <code>.txt</code> beside every picture that has none, and never changes one that is there. It runs from <code>~/.hikarilm/venv</code> with either:</p>
       <ul>
-        <li><strong>JoyCaption</strong> (optional, made for training captions), an mlx-vlm copy such as <code>n0kovo/llama-joycaption-beta-one-hf-llava-mlx-8Bit</code> (9.1 GB). It is prompted the way its makers do: their system prompt, their <em>Straightforward</em> caption prompt (or <em>Danbooru tag list</em> with <code>--tags</code>), and their sampling. Copies converted with mlx-lm (such as <code>enet45/…-mlx-4Bit</code>) have no vision part and cannot see the pictures.</li>
+        <li><strong>JoyCaption</strong> (optional, made for training captions), converted from its makers' original by <code>hikarilm joycaption</code> (it downloads about 16 GB and keeps an 8-bit copy in <code>~/.hikarilm/models/JoyCaption-Beta-One-8bit</code>). It is prompted the way its makers do: their system prompt, their <em>Straightforward</em> caption prompt (or <em>Danbooru tag list</em> with <code>--tags</code>), and their sampling. Copies converted by others lose its vision part, its Llama 3.1 RoPE scaling or its own chat template; use yours.</li>
         <li>or <strong>Gemma 3 12B</strong>, the model HikariLM reads pictures with, which is the default.</li>
       </ul>
       <div class="setup-file"><pre><code>"""Draft a caption for every picture in a folder that has none yet.
@@ -131,9 +131,10 @@
     ~/.hikarilm/venv/bin/python make_captions.py dataset --trigger zq_usagi \
         --leave-out "white fur, long pink-tipped ears, red eyes, rabbit girl"
     ~/.hikarilm/venv/bin/python make_captions.py dataset --trigger zq_usagi \
-        --model n0kovo/llama-joycaption-beta-one-hf-llava-mlx-8Bit
+        --model ~/.hikarilm/models/JoyCaption-Beta-One-8bit
 """
 import argparse
+import os
 import re
 from pathlib import Path
 
@@ -147,6 +148,7 @@ parser.add_argument("--trigger", default="", help="put in front of every caption
 parser.add_argument("--leave-out", default="", help="what the LoRA should learn, never to be named")
 parser.add_argument("--tags", action="store_true", help="booru tags instead of sentences")
 args = parser.parse_args()
+args.model = os.path.expanduser(args.model)
 joy = re.search(r"joy[-_ ]?caption", args.model, re.I) is not None
 
 if joy:
@@ -185,25 +187,27 @@ config = load_config(args.model)
 tokenizer = getattr(processor, "tokenizer", processor)
 if joy:
     # JoyCaption is Llama 3.1, which places positions with "llama3" RoPE scaling; mlx-vlm's llava
-    # builds plain RoPE, so the scaling goes back on every layer (its values from Llama 3.1).
+    # builds plain RoPE, so the original's scaling (kept by hikarilm joycaption) goes back on every layer.
     from mlx_vlm.models.rope_utils import Llama3RoPE
 
+    text_config = config["text_config"]
     for layer in model.language_model.model.layers:
         old = layer.self_attn.rope
-        layer.self_attn.rope = Llama3RoPE(dims=old.dims, max_position_embeddings=131072, traditional=False,
-                                          base=500000.0, scaling_config={"rope_type": "llama3", "factor": 8.0,
-                                          "low_freq_factor": 1.0, "high_freq_factor": 4.0,
-                                          "original_max_position_embeddings": 8192})
+        layer.self_attn.rope = Llama3RoPE(dims=old.dims, max_position_embeddings=text_config["max_position_embeddings"],
+                                          traditional=False, base=text_config["rope_theta"],
+                                          scaling_config=config["hikarilm_rope_scaling"])
 pictures = sorted(p for p in Path(args.folder).iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"))
 for picture in pictures:
     caption_file = picture.with_suffix(".txt")
     if caption_file.exists():
         continue
-    prompt = apply_chat_template(processor, config, chat, num_images=1)
-    # One &lt;bos&gt; only: the template writes one and tokenizing adds another (JoyCaption's makers warn).
-    bos = getattr(tokenizer, "bos_token", None)
-    if joy and bos and prompt.startswith(bos):
-        prompt = prompt[len(bos):]
+    if joy:
+        # As its model card does: its own template, given the messages as plain text. The template
+        # puts the picture's token in itself and writes no &lt;bos&gt;; tokenizing adds the one.
+        prompt = tokenizer.apply_chat_template(chat, chat_template=processor.chat_template, tokenize=False,
+                                               add_generation_prompt=True)
+    else:
+        prompt = apply_chat_template(processor, config, chat, num_images=1)
     text = generate(model, processor, prompt, [str(picture)], verbose=False, **settings).text
     text = " ".join(text.strip().strip('"').split())
     caption = f"{args.trigger}, {text}" if args.trigger else text

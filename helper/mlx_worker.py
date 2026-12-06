@@ -34,11 +34,8 @@ import time
 
 THINK_OPEN = "<think>"
 EMPTY_THINK = "<think>\n\n</think>\n\n"
-# JoyCaption (by its folder's name: models--…--llama-joycaption-…) and the RoPE scaling of the
-# Llama 3.1 it is built on, from fancyfeast/llama-joycaption-beta-one-hf-llava's config.
+# JoyCaption, by its folder's name (hikarilm joycaption writes JoyCaption-Beta-One-8bit).
 JOYCAPTION = re.compile(r"joy[-_ ]?caption", re.IGNORECASE)
-LLAMA31_ROPE = {"rope_type": "llama3", "factor": 8.0, "low_freq_factor": 1.0, "high_freq_factor": 4.0,
-                "original_max_position_embeddings": 8192}
 # Where a turn ends, in the text of the models we run. A model whose config names a different
 # end token (Qwen2.5 says <|endoftext|>) would otherwise write these and keep going.
 TURN_ENDS = ("<|im_end|>", "<|endoftext|>", "<|im_start|>", "<end_of_turn>", "<start_of_turn>",
@@ -438,25 +435,24 @@ class VisionModel:
             fill_template(tokenizer, path, required=False)
         _stop_at_turn_ends(tokenizer)
         self.sampling = _sampling(path)
+        self.joycaption = False
         self._llama3_rope(path)
 
     def _llama3_rope(self, path: str) -> None:
         """JoyCaption's language model is Llama 3.1, which places positions with "llama3" RoPE
         scaling. mlx-vlm's llava builds plain RoPE and refuses a llama3 rope_scaling in its config,
-        so MLX copies drop the block (n0kovo's has none) and run with the wrong frequencies. The
-        scaling goes back here: the config's own if it has one, else Llama 3.1's."""
+        so conversions drop the block and run with the wrong frequencies. The scaling goes back
+        here: the original's, which hikarilm joycaption keeps as hikarilm_rope_scaling."""
         try:
             with open(os.path.join(path, "config.json"), encoding="utf-8") as handle:
                 config = json.load(handle)
         except (OSError, ValueError):
             return
         text = config.get("text_config") or {}
-        joy = JOYCAPTION.search(path) or str(config.get("model_type", "")).lower() == "llava_joycaption"
-        if not joy or str(text.get("model_type", "")).lower() != "llama":
+        scaling = config.get("hikarilm_rope_scaling")
+        if not JOYCAPTION.search(path) or not isinstance(scaling, dict) or scaling.get("rope_type") != "llama3":
             return
-        scaling = text.get("rope_scaling")
-        if not isinstance(scaling, dict) or (scaling.get("rope_type") or scaling.get("type")) != "llama3":
-            scaling = LLAMA31_ROPE
+        self.joycaption = True
         try:
             from mlx_vlm.models.rope_utils import Llama3RoPE
 
@@ -472,10 +468,21 @@ class VisionModel:
                 scaling_config=scaling)
         print(f"llama3 RoPE scaling set on {len(layers)} layers", file=sys.stderr, flush=True)
 
+    def _joycaption_prompt(self, chat: list[dict]) -> str:
+        """As JoyCaption's model card does: its own chat template, given the messages as plain
+        text. mlx-vlm's llava format makes the content a list with an image part, which that
+        template (content.replace, its own image token) is not written for."""
+        tokenizer = getattr(self.processor, "tokenizer", self.processor)
+        turns = [{"role": m["role"], "content": m["content"] if isinstance(m["content"], str) else
+                  " ".join(part.get("text", "") for part in m["content"] if isinstance(part, dict))}
+                 for m in chat]
+        return tokenizer.apply_chat_template(turns, chat_template=self.processor.chat_template, tokenize=False,
+                                             add_generation_prompt=True)
+
     def _one_bos(self, prompt: str) -> str:
         """The prompt with no <bos> of its own when the tokenizer adds one: a Llama 3.1 template
         writes <|begin_of_text|>, and mlx-vlm tokenizes with special tokens for most models, so
-        it would start with two (JoyCaption's makers warn that this makes it caption worse)."""
+        it would start with two."""
         tokenizer = getattr(self.processor, "tokenizer", self.processor)
         bos = getattr(tokenizer, "bos_token", None)
         if not bos or not prompt.startswith(bos):
@@ -497,9 +504,12 @@ class VisionModel:
         pictures = [image for m in messages for image in m.get("images") or []]
         # The tool goes in as text: Gemma 3's template has no tools of its own.
         chat = tool_chat(messages, request.get("tools"), request.get("tools_text"), False)
-        prompt = with_system(lambda turns: self.template(self.processor, self.model.config, turns,
-                                                         num_images=len(pictures)), chat)
-        prompt = self._one_bos(prompt)
+        if self.joycaption:
+            prompt = self._joycaption_prompt(chat)
+        else:
+            prompt = with_system(lambda turns: self.template(self.processor, self.model.config, turns,
+                                                             num_images=len(pictures)), chat)
+            prompt = self._one_bos(prompt)
         with tempfile.TemporaryDirectory() as folder:
             paths = []
             for number, image in enumerate(pictures):

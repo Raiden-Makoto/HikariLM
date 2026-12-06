@@ -8,11 +8,14 @@ It is prompted the way its makers do: the system prompt from its model card, and
 caption prompts from the official Space (fancyfeast/joy-caption-beta-one, app.py), word for
 word, picked by caption type and length, with the Space's extra options appended. Sampling as
 the model card: temperature 0.6, top_p 0.9, up to 512 new tokens. Its prompt must start with
-one <bos> only (the card warns that two make it worse), and its Llama 3.1 needs "llama3" RoPE
-scaling, which mlx-vlm's llava does not build: mlx_worker sees to both.
+one <bos> only (the card warns that two make it worse). As on the card, the prompt is its own
+chat template given the messages as plain text: the template puts the picture's token in itself
+and writes no <bos>, and tokenizing adds the one. Its Llama 3.1 needs "llama3" RoPE scaling,
+which mlx-vlm's llava does not build. mlx_worker sees to both.
 
-Only copies that kept the vision tower can caption: mlx-vlm conversions (vision_config in their
-config). mlx-lm conversions drop it and cannot see a picture at all.
+Only HikariLM's own conversion of the original is used (hikarilm joycaption,
+helper/joycaption_convert.py). Copies made by others drop the vision tower (mlx-lm), the llama3
+scaling, or the makers' chat template, or declare a model type stock mlx-vlm does not know.
 """
 
 from __future__ import annotations
@@ -22,7 +25,9 @@ import re
 SYSTEM = "You are a helpful image captioner."
 SAMPLING = {"temperature": 0.6, "top_p": 0.9}
 MAX_TOKENS = 512
-SUGGESTED = "n0kovo/llama-joycaption-beta-one-hf-llava-mlx-8Bit"
+GET = "hikarilm joycaption"
+# What hikarilm joycaption writes in the config it converts; see helper/joycaption_convert.py.
+OURS = "hikarilm_rope_scaling"
 NAME = re.compile(r"joy[-_ ]?caption", re.IGNORECASE)
 
 # From the official Space: [any length, a word count, a length word] for each caption type.
@@ -74,17 +79,10 @@ def can_see(config: dict | None) -> bool:
     return "vision_config" in (config or {})
 
 
-def cannot_load(config: dict | None) -> str:
-    """Why mlx-vlm cannot load this copy, or "". Its llava knows the model type "llava" only, and
-    refuses a rope_scaling other than linear in its text config; the llama3 scaling a copy may keep
-    is put back by mlx_worker after loading instead."""
+def ours(config: dict | None) -> bool:
+    """Converted from the original by hikarilm joycaption."""
     config = config or {}
-    if str(config.get("model_type", "")).lower() != "llava":
-        return f"declares the model type {config.get('model_type')!r}, which only a fork of mlx-vlm loads."
-    scaling = (config.get("text_config") or {}).get("rope_scaling")
-    if isinstance(scaling, dict) and scaling.get("type") != "linear":
-        return "keeps Llama 3.1's rope_scaling in its config, which mlx-vlm's llava refuses to load."
-    return ""
+    return OURS in config and str(config.get("model_type", "")).lower() == "llava" and can_see(config)
 
 
 def build_prompt(caption_type: str, length: str = "long", extras: tuple[str, ...] = (), name: str = "") -> str:
