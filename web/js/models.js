@@ -12,7 +12,7 @@ const FAMILIES = [
   [/qwen2\.5[-_ ]?vl/i, "Qwen2.5 VL"], [/qwen3/i, "Qwen3"], [/qwen2\.5/i, "Qwen2.5"],
   [/gemma[-_ ]?3n/i, "Gemma 3n"], [/gemma[-_ ]?3/i, "Gemma 3"], [/gemma[-_ ]?2/i, "Gemma 2"],
   [/llama[-_ ]?3\.3/i, "Llama 3.3"], [/llama[-_ ]?3\.2/i, "Llama 3.2"], [/llama[-_ ]?3\.1/i, "Llama 3.1"],
-  [/gpt-oss/i, "gpt-oss"], [/devstral/i, "Devstral"], [/mistral/i, "Mistral"], [/phi[-_ ]?4/i, "Phi-4"],
+  [/gpt-oss/i, "gpt-oss"], [/joy[-_ ]?caption/i, "JoyCaption"], [/devstral/i, "Devstral"], [/mistral/i, "Mistral"], [/phi[-_ ]?4/i, "Phi-4"],
   [/falcon[-_ ]?3/i, "Falcon3"], [/nomic-embed/i, "nomic-embed-text"],
   [/flux\.?[-_ ]?2[-_ ]?klein[-_ ]?base/i, "FLUX.2 klein base"], [/flux\.?[-_ ]?2[-_ ]?klein/i, "FLUX.2 klein"],
 ];
@@ -56,6 +56,8 @@ export async function loadModels() {
     const body = await response.json();
     models = body.models || [];
     visionModels = body.vision || [];
+    captioners = body.captioners || [];
+    captionerNotes = body.captioner_notes || [];
     allPictures = body.pictures || [];
     pictureNotes = body.picture_notes || [];
     thinkers = body.thinkers || [];
@@ -192,11 +194,15 @@ export const inCodeView = () => document.body.classList.contains("view-files");
 let visionModels = [];
 export const READER_KEY = "hikarilm-reader";
 export const isVision = (name) => visionModels.includes(name);
-export const readers = () => allModels.filter(isVision);
+// Captioners (JoyCaption) read pictures but never chat, so they are not in the model list:
+// they are offered here only, after the chat models that can see.
+export let captioners = [];
+export let captionerNotes = [];
+export const readers = () => [...allModels.filter(isVision), ...captioners];
 export function visionModel() {
   if (isVision(modelSelect.value)) return modelSelect.value;
   const chosen = localStorage.getItem(READER_KEY);
-  if (chosen && isVision(chosen) && allModels.includes(chosen)) return chosen;
+  if (chosen && ((isVision(chosen) && allModels.includes(chosen)) || captioners.includes(chosen))) return chosen;
   return readers()[0] || "";
 }
 export const codeRank = (name) => (/qwen.*coder|coder.*qwen/i.test(name) ? 0 : /code|devstral/i.test(name) ? 1 : 2);

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 
-from helper import engine, keepalive
+from helper import engine, joycaption, keepalive
 from helper.engine import ModelError
 
 KEEP_ALIVE = os.environ.get("HIKARILM_KEEP_ALIVE", "5m")
@@ -20,7 +20,9 @@ __all__ = ["EMBED_NAME", "KEEP_ALIVE", "KEEPER", "ModelError", "complete", "embe
 
 
 def tags() -> list[str]:
-    return engine.names()
+    """The chat models: every MLX model but the captioners (JoyCaption), which only read pictures."""
+    captions = set(engine.captioners()[0]) | {name for name in engine.names() if joycaption.is_captioner(name)}
+    return [name for name in engine.names() if name not in captions]
 
 
 def sizes() -> dict[str, int]:

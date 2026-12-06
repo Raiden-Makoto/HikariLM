@@ -41,6 +41,8 @@ Any MLX model works: whatever you download from Hugging Face is listed in the pa
 
 **Note:** gpt-oss is not recommended due to outdated and not tested.
 
+JoyCaption is an image captioner, not a chat model: it is not in the model list, only under Settings, *Read pictures with*, and in the LoRA guide's caption script, prompted the way its makers do. Take an mlx-vlm copy such as `n0kovo/llama-joycaption-beta-one-hf-llava-mlx-8Bit`; mlx-lm copies cannot see pictures.
+
 If you are not sure where to start, these fit a Mac with less than 18 GB of RAM (one is loaded at a time). The welcome page, http://127.0.0.1:8787, lists them with their download commands and says which you have.
 
 | For | Suggested model | Size |

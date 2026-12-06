@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from helper import (__version__, budget, context, daemon, descriptions, documents, engine, flux, imagegen, lora,
-                    names, notes, rewrite, rules, store, thinking, tools, update, voice, welcome, workspace)
+                    joycaption, names, notes, rewrite, rules, store, thinking, tools, update, voice, welcome, workspace)
 from helper.models import (EMBED_NAME, KEEP_ALIVE, KEEPER, ModelError, complete, embed, open_chat, running, show,
                            tags, unload)
 from helper.router import ModelRouter, Work
@@ -89,7 +89,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/welcome":
             models = welcome.listing()
             self._send_json({"models": models, "groups": list(welcome.GROUPS), "version": __version__,
-                             "chat": len(engine.names())})
+                             "chat": len(tags())})
             return
         if self.path == "/api/pictures":
             pictures, notes_ = imagegen.picture_models()
@@ -146,7 +146,9 @@ class Handler(BaseHTTPRequestHandler):
             # Picture models are listed apart: they answer with a picture, never with words.
             chat = tags()
             pictures, notes_ = imagegen.picture_models()
+            captioners, caption_notes = engine.captioners()
             self._send_json({"models": chat, "vision": imagegen.vision_models(chat, show), "pictures": pictures,
+                             "captioners": captioners, "captioner_notes": caption_notes,
                              "picture_notes": notes_, "sizes": imagegen.SIZES,
                              "thinkers": [name for name in chat if thinking.always_thinks(name)]})
             return
@@ -380,6 +382,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": str(error)}, status=400)
             return
         if self._refuse_picture_model(model):
+            return
+        if joycaption.is_captioner(model):
+            self._send_json({"error": f"{names.label(model)} writes captions for pictures and does not chat. Pick it "
+                                      "under Settings, Read pictures with, and chat with a chat model."}, status=400)
             return
         messages, ruled_by, added = rules.apply(messages, self._rules)
         self._models.enter_context(KEEPER.using(model, keep_alive))
@@ -662,9 +668,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             room = self._room(model, context.load_settings())
             router.begin(model)
-            response = open_chat(
-                model, [{"role": "user", "content": prompt, "images": [image]}], KEEP_ALIVE,
-                {"num_ctx": room["num_ctx"]})
+            if joycaption.is_captioner(model):
+                # JoyCaption is prompted its makers' way, with their sampling.
+                response = open_chat(model, joycaption.messages(payload.get("purpose", "code"), image), KEEP_ALIVE,
+                                     {"num_ctx": room["num_ctx"], "num_predict": joycaption.MAX_TOKENS,
+                                      **joycaption.SAMPLING})
+            else:
+                response = open_chat(
+                    model, [{"role": "user", "content": prompt, "images": [image]}], KEEP_ALIVE,
+                    {"num_ctx": room["num_ctx"]})
         except ModelError as error:
             self._send_json({"error": str(error)}, status=502)
             return

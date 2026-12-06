@@ -141,4 +141,21 @@ LoRAs are for FLUX.2 klein base 4B only. HikariLM does not check or offer them o
   A LoRA does not always have one, so with none found there is none, and the user can type one.
 - [x] Listed in the same picker as the Hugging Face ones, ready as soon as it is added;
   everything else (strength, trigger word, *Prompt with tags*) as for those.
+- [x] **JoyCaption is a captioner, not a chat model** (`helper/joycaption.py`). It is left out of
+  the chat models and offered only under Settings, *Read pictures with*, and for LoRA captions on
+  `/setup/lora`; a chat sent to one is refused. It is prompted as its makers do: the model card's
+  system prompt ("You are a helpful image captioner."), the official Space's caption prompts word
+  for word (*Straightforward* for a picture read for a chat, *Descriptive*, long, for a reference
+  picture, with the Space's "used by a text-to-image model" and "do not mention resolution"
+  options; *Danbooru tag list* for tag captions), and the card's sampling (temperature 0.6, top_p
+  0.9, 512 new tokens).
+- [x] Only mlx-vlm copies can see (`n0kovo/llama-joycaption-beta-one-hf-llava-mlx-8Bit`, 9.1 GB, has
+  the vision tower). mlx-lm copies (`enet45/…-mlx-4Bit`, `-8Bit`) dropped it; the start window and
+  Settings name any that is downloaded and say which to get.
+- [x] One `<bos>` only, for every vision model: mlx-vlm adds one when tokenizing (all but the
+  Gemma family) and a Llama 3.1 template writes one too; two make JoyCaption caption worse, its
+  makers warn. The worker drops the template's when the tokenizer adds its own.
+- [ ] On the Mac: caption a few pictures with the n0kovo copy, in *Read pictures with* and with
+  `make_captions.py`. mlx-vlm 0.8.3's llava applies only linear RoPE scaling, not Llama 3.1's
+  `llama3` scaling; at caption lengths that should matter little, but check the captions read well.
 - [ ] README, `__version__ = "6.0.0-alpha"`, tag `v6.0.0-alpha`.

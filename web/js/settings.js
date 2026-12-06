@@ -1,7 +1,7 @@
 // The Settings window.
 import { bgNote, messageBox, modelSelect, plainError, settings } from "./core.js";
 import {
-  READER_KEY, REWRITE_KEY, TAGGER_KEY, isPictureModel, modelLabel, readers, rewriteModel, rewriters, taggerModel,
+  READER_KEY, REWRITE_KEY, TAGGER_KEY, captionerNotes, isPictureModel, modelLabel, readers, rewriteModel, rewriters, taggerModel,
   updateChangeNote,
 } from "./models.js";
 import { applyBackground } from "./page.js";
@@ -86,9 +86,15 @@ async function showPictureSetting() {
   document.querySelector("#picture-note").textContent = body ? pictureStanding(body) : "Could not reach the helper.";
 }
 
+const READER_NOTE = "A model that can see writes an attached picture down as text when the model you chat with " +
+  "cannot see, and reads reference pictures before one is drawn. A chat model that can see reads pictures itself. " +
+  "JoyCaption, a captioner rather than a chat model, is offered here and nowhere else.";
+
 function showReaderSetting() {
   const select = document.querySelector("#reader-model");
   const choices = readers();
+  const note = document.querySelector("#reader-note");
+  note.textContent = READER_NOTE + (captionerNotes.length ? " " + captionerNotes.join(" ") : "");
   select.disabled = !choices.length;
   if (!choices.length) {
     select.replaceChildren(new Option("None installed", ""));

@@ -15,7 +15,7 @@ FAMILIES = [
     (r"qwen2\.5[-_ ]?vl", "Qwen2.5 VL"), (r"qwen3", "Qwen3"), (r"qwen2\.5", "Qwen2.5"),
     (r"gemma[-_ ]?3n", "Gemma 3n"), (r"gemma[-_ ]?3", "Gemma 3"), (r"gemma[-_ ]?2", "Gemma 2"),
     (r"llama[-_ ]?3\.3", "Llama 3.3"), (r"llama[-_ ]?3\.2", "Llama 3.2"), (r"llama[-_ ]?3\.1", "Llama 3.1"),
-    (r"gpt-oss", "gpt-oss"), (r"devstral", "Devstral"), (r"mistral", "Mistral"), (r"phi[-_ ]?4", "Phi-4"),
+    (r"gpt-oss", "gpt-oss"), (r"joy[-_ ]?caption", "JoyCaption"), (r"devstral", "Devstral"), (r"mistral", "Mistral"), (r"phi[-_ ]?4", "Phi-4"),
     (r"falcon[-_ ]?3", "Falcon3"), (r"nomic-embed", "nomic-embed-text"),
     (r"flux\.?[-_ ]?2[-_ ]?klein[-_ ]?base", "FLUX.2 klein base"), (r"flux\.?[-_ ]?2[-_ ]?klein", "FLUX.2 klein"),
 ]

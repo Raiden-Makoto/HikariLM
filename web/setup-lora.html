@@ -121,13 +121,20 @@
       </div>
 
       <h3>Drafts for every picture, with a model that can see</h3>
-      <p>Writing thirty captions by hand is slow; a vision model can draft them, and you fix each one after. Save this as <code>make_captions.py</code> in the LoRA's folder. It uses Gemma 3 12B (the model HikariLM reads pictures with) from <code>~/.hikarilm/venv</code>, writes a <code>.txt</code> beside every picture that has none, and never changes one that is there:</p>
+      <p>Writing thirty captions by hand is slow; a model that can see can draft them, and you fix each one after. Save this as <code>make_captions.py</code> in the LoRA's folder. It writes a <code>.txt</code> beside every picture that has none, and never changes one that is there. It runs from <code>~/.hikarilm/venv</code> with either:</p>
+      <ul>
+        <li><strong>JoyCaption</strong> (optional, made for training captions), an mlx-vlm copy such as <code>n0kovo/llama-joycaption-beta-one-hf-llava-mlx-8Bit</code> (9.1 GB). It is prompted the way its makers do: their system prompt, their <em>Straightforward</em> caption prompt (or <em>Danbooru tag list</em> with <code>--tags</code>), and their sampling. Copies converted with mlx-lm (such as <code>enet45/…-mlx-4Bit</code>) have no vision part and cannot see the pictures.</li>
+        <li>or <strong>Gemma 3 12B</strong>, the model HikariLM reads pictures with, which is the default.</li>
+      </ul>
       <div class="setup-file"><pre><code>"""Draft a caption for every picture in a folder that has none yet.
 
     ~/.hikarilm/venv/bin/python make_captions.py dataset --trigger zq_usagi \
         --leave-out "white fur, long pink-tipped ears, red eyes, rabbit girl"
+    ~/.hikarilm/venv/bin/python make_captions.py dataset --trigger zq_usagi \
+        --model n0kovo/llama-joycaption-beta-one-hf-llava-mlx-8Bit
 """
 import argparse
+import re
 from pathlib import Path
 
 from mlx_vlm import apply_chat_template, generate, load
@@ -140,29 +147,58 @@ parser.add_argument("--trigger", default="", help="put in front of every caption
 parser.add_argument("--leave-out", default="", help="what the LoRA should learn, never to be named")
 parser.add_argument("--tags", action="store_true", help="booru tags instead of sentences")
 args = parser.parse_args()
+joy = re.search(r"joy[-_ ]?caption", args.model, re.I) is not None
 
-ask = ("Describe this picture for a caption: the pose, what the subject is doing and holding, the place, "
-       "the light and the framing, in one short line of comma-separated phrases, no full sentences.")
-if args.tags:
-    ask = "List danbooru tags for this picture: pose, action, objects, place, light, framing. Comma-separated, nothing else."
-if args.leave_out:
-    ask += f" Never mention any of these, not even in other words: {args.leave_out}."
-ask += " Do not name the art style."
+if joy:
+    # JoyCaption's own prompts, word for word from its makers' Space, and its card's system prompt.
+    ask = ("Generate only comma-separated Danbooru tags (lowercase_underscores). Strict order: `artist:`, "
+           "`copyright:`, `character:`, `meta:`, then general tags. Include counts (1girl), appearance, clothing, "
+           "accessories, pose, expression, actions, background. Use precise Danbooru syntax. No extra text."
+           if args.tags else
+           "Write a short straightforward caption for this image. Begin with the main subject and medium. Mention "
+           "pivotal elements—people, objects, scenery—using confident, definite language. Focus on concrete details "
+           "like color, shape, texture, and spatial relationships. Show how elements interact. Omit mood and "
+           "speculative wording. If text is present, quote it exactly. Note any watermarks, signatures, or compression "
+           "artifacts. Never mention what's absent, resolution, or unobservable details. Vary your sentence structure "
+           "and keep the description concise, without starting with “This image is…” or similar phrasing.")
+    ask += " Do NOT mention the image's resolution."
+    if not args.tags:
+        ask += (" Your response will be used by a text-to-image model, so avoid useless meta phrases like "
+                "“This image shows…”, \"You are looking at...\", etc.")
+    if args.leave_out:
+        ask += f" Do NOT mention any of these: {args.leave_out}."
+    chat = [{"role": "system", "content": "You are a helpful image captioner."}, {"role": "user", "content": ask}]
+    settings = {"max_tokens": 512, "temperature": 0.6, "top_p": 0.9}
+else:
+    ask = ("Describe this picture for a caption: the pose, what the subject is doing and holding, the place, "
+           "the light and the framing, in one short line of comma-separated phrases, no full sentences.")
+    if args.tags:
+        ask = "List danbooru tags for this picture: pose, action, objects, place, light, framing. Comma-separated, nothing else."
+    if args.leave_out:
+        ask += f" Never mention any of these, not even in other words: {args.leave_out}."
+    ask += " Do not name the art style."
+    chat = ask
+    settings = {"max_tokens": 120, "temperature": 0.0}
 
 model, processor = load(args.model)
 config = load_config(args.model)
+tokenizer = getattr(processor, "tokenizer", processor)
 pictures = sorted(p for p in Path(args.folder).iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"))
 for picture in pictures:
     caption_file = picture.with_suffix(".txt")
     if caption_file.exists():
         continue
-    prompt = apply_chat_template(processor, config, ask, num_images=1)
-    text = generate(model, processor, prompt, [str(picture)], max_tokens=120, temperature=0.0, verbose=False).text
+    prompt = apply_chat_template(processor, config, chat, num_images=1)
+    # One &lt;bos&gt; only: the template writes one and tokenizing adds another (JoyCaption's makers warn).
+    bos = getattr(tokenizer, "bos_token", None)
+    if joy and bos and prompt.startswith(bos):
+        prompt = prompt[len(bos):]
+    text = generate(model, processor, prompt, [str(picture)], verbose=False, **settings).text
     text = " ".join(text.strip().strip('"').split())
     caption = f"{args.trigger}, {text}" if args.trigger else text
     caption_file.write_text(caption + "\n", encoding="utf-8")
     print(f"{picture.name}: {caption}")</code></pre></div>
-      <p>Run it, with the look of what the LoRA should learn after <code>--leave-out</code> (and <code>--tags</code> for tag captions, or no <code>--trigger</code> for none):</p>
+      <p>Run it, with the look of what the LoRA should learn after <code>--leave-out</code> (and <code>--tags</code> for tag captions, <code>--model</code> for JoyCaption, or no <code>--trigger</code> for none):</p>
       <div class="setup-command"><code>~/.hikarilm/venv/bin/python make_captions.py dataset --trigger zq_usagi --leave-out "white fur, long pink-tipped ears, red eyes, rabbit girl"</code></div>
       <p>Then read every caption next to its picture and fix it: the model still names some of what it was told to leave out, and gets details wrong. HikariLM stays stopped while it runs; it loads the model itself.</p>
     </section>

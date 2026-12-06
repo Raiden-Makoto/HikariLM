@@ -434,6 +434,26 @@ class VisionModel:
         _stop_at_turn_ends(tokenizer)
         self.sampling = _sampling(path)
 
+    def _one_bos(self, prompt: str) -> str:
+        """The prompt with no <bos> of its own when the tokenizer adds one: a Llama 3.1 template
+        writes <|begin_of_text|>, and mlx-vlm tokenizes with special tokens for most models, so
+        it would start with two (JoyCaption's makers warn that this makes it caption worse)."""
+        tokenizer = getattr(self.processor, "tokenizer", self.processor)
+        bos = getattr(tokenizer, "bos_token", None)
+        if not bos or not prompt.startswith(bos):
+            return prompt
+        try:
+            from mlx_vlm.utils import should_add_special_tokens
+
+            adds = should_add_special_tokens(getattr(self.model.config, "model_type", ""), self.processor)
+        except ImportError:
+            adds = True
+        try:
+            first = tokenizer("x").input_ids[0]
+        except Exception:  # noqa: BLE001 - a tokenizer that cannot say keeps the prompt as it is
+            return prompt
+        return prompt[len(bos):] if adds and first == getattr(tokenizer, "bos_token_id", None) else prompt
+
     def chat(self, request: dict, stop: threading.Event):
         messages = request["messages"]
         pictures = [image for m in messages for image in m.get("images") or []]
@@ -441,6 +461,7 @@ class VisionModel:
         chat = tool_chat(messages, request.get("tools"), request.get("tools_text"), False)
         prompt = with_system(lambda turns: self.template(self.processor, self.model.config, turns,
                                                          num_images=len(pictures)), chat)
+        prompt = self._one_bos(prompt)
         with tempfile.TemporaryDirectory() as folder:
             paths = []
             for number, image in enumerate(pictures):
@@ -450,8 +471,12 @@ class VisionModel:
                 paths.append(path)
             last = None
             guess = sum(len(m["content"]) for m in chat) // 3 + 300 * len(paths)
-            pieces = self.stream_generate(self.model, self.processor, prompt, image=paths or None,
-                                          max_tokens=_room(request, guess), temperature=self.sampling["temperature"])
+            temperature = request.get("temperature")
+            top_p = request.get("top_p")
+            pieces = self.stream_generate(
+                self.model, self.processor, prompt, image=paths or None, max_tokens=_room(request, guess),
+                temperature=self.sampling["temperature"] if temperature is None else float(temperature),
+                top_p=self.sampling["top_p"] if top_p is None else float(top_p))
             turn = TurnEnd()
             try:
                 for last in pieces:

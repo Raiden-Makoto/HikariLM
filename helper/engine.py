@@ -422,6 +422,24 @@ def names() -> list[str]:
     return list(found())
 
 
+def captioners() -> tuple[list[str], list[str]]:
+    """The JoyCaption copies that can read pictures, and notes on any that cannot (an mlx-lm
+    conversion has no vision tower). They are captioners, never chat models."""
+    from helper import joycaption
+
+    ready, notes = [], []
+    for name, folder in found().items():
+        config = _config(folder)
+        if not joycaption.is_captioner(name, config):
+            continue
+        if joycaption.can_see(config):
+            ready.append(name)
+        else:
+            notes.append(f"{name} was converted without its vision part (mlx-lm), so it cannot see pictures. Get one "
+                         f"converted with mlx-vlm, such as {joycaption.SUGGESTED}.")
+    return ready, notes
+
+
 def _size(folder: Path) -> int:
     total = 0
     for path in folder.glob("*.safetensors"):
@@ -675,6 +693,7 @@ def open_chat(model: str, messages: list[dict], keep_alive=None, options: dict |
         options = options or {}
         process.send({"op": "chat", "messages": [_plain(m) for m in messages], "think": think,
                       "num_ctx": options.get("num_ctx"), "num_predict": options.get("num_predict"),
+                      "temperature": options.get("temperature"), "top_p": options.get("top_p"),
                       "kv_bits": _kv_bits(), **(tools or {})})
     except BaseException:
         _lock.release()
