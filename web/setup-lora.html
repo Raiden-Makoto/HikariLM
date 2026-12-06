@@ -183,6 +183,17 @@ else:
 model, processor = load(args.model)
 config = load_config(args.model)
 tokenizer = getattr(processor, "tokenizer", processor)
+if joy:
+    # JoyCaption is Llama 3.1, which places positions with "llama3" RoPE scaling; mlx-vlm's llava
+    # builds plain RoPE, so the scaling goes back on every layer (its values from Llama 3.1).
+    from mlx_vlm.models.rope_utils import Llama3RoPE
+
+    for layer in model.language_model.model.layers:
+        old = layer.self_attn.rope
+        layer.self_attn.rope = Llama3RoPE(dims=old.dims, max_position_embeddings=131072, traditional=False,
+                                          base=500000.0, scaling_config={"rope_type": "llama3", "factor": 8.0,
+                                          "low_freq_factor": 1.0, "high_freq_factor": 4.0,
+                                          "original_max_position_embeddings": 8192})
 pictures = sorted(p for p in Path(args.folder).iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"))
 for picture in pictures:
     caption_file = picture.with_suffix(".txt")

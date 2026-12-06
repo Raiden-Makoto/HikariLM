@@ -432,7 +432,10 @@ def captioners() -> tuple[list[str], list[str]]:
         config = _config(folder)
         if not joycaption.is_captioner(name, config):
             continue
-        if joycaption.can_see(config):
+        refusal = joycaption.cannot_load(config)
+        if refusal:
+            notes.append(f"{name} {refusal} Get {joycaption.SUGGESTED} instead.")
+        elif joycaption.can_see(config):
             ready.append(name)
         else:
             notes.append(f"{name} was converted without its vision part (mlx-lm), so it cannot see pictures. Get one "

@@ -34,6 +34,11 @@ import time
 
 THINK_OPEN = "<think>"
 EMPTY_THINK = "<think>\n\n</think>\n\n"
+# JoyCaption (by its folder's name: models--…--llama-joycaption-…) and the RoPE scaling of the
+# Llama 3.1 it is built on, from fancyfeast/llama-joycaption-beta-one-hf-llava's config.
+JOYCAPTION = re.compile(r"joy[-_ ]?caption", re.IGNORECASE)
+LLAMA31_ROPE = {"rope_type": "llama3", "factor": 8.0, "low_freq_factor": 1.0, "high_freq_factor": 4.0,
+                "original_max_position_embeddings": 8192}
 # Where a turn ends, in the text of the models we run. A model whose config names a different
 # end token (Qwen2.5 says <|endoftext|>) would otherwise write these and keep going.
 TURN_ENDS = ("<|im_end|>", "<|endoftext|>", "<|im_start|>", "<end_of_turn>", "<start_of_turn>",
@@ -433,6 +438,39 @@ class VisionModel:
             fill_template(tokenizer, path, required=False)
         _stop_at_turn_ends(tokenizer)
         self.sampling = _sampling(path)
+        self._llama3_rope(path)
+
+    def _llama3_rope(self, path: str) -> None:
+        """JoyCaption's language model is Llama 3.1, which places positions with "llama3" RoPE
+        scaling. mlx-vlm's llava builds plain RoPE and refuses a llama3 rope_scaling in its config,
+        so MLX copies drop the block (n0kovo's has none) and run with the wrong frequencies. The
+        scaling goes back here: the config's own if it has one, else Llama 3.1's."""
+        try:
+            with open(os.path.join(path, "config.json"), encoding="utf-8") as handle:
+                config = json.load(handle)
+        except (OSError, ValueError):
+            return
+        text = config.get("text_config") or {}
+        joy = JOYCAPTION.search(path) or str(config.get("model_type", "")).lower() == "llava_joycaption"
+        if not joy or str(text.get("model_type", "")).lower() != "llama":
+            return
+        scaling = text.get("rope_scaling")
+        if not isinstance(scaling, dict) or (scaling.get("rope_type") or scaling.get("type")) != "llama3":
+            scaling = LLAMA31_ROPE
+        try:
+            from mlx_vlm.models.rope_utils import Llama3RoPE
+
+            layers = self.model.language_model.model.layers
+        except (ImportError, AttributeError) as error:
+            print(f"llama3 RoPE not set ({error}); positions use plain RoPE", file=sys.stderr, flush=True)
+            return
+        for layer in layers:
+            old = layer.self_attn.rope
+            layer.self_attn.rope = Llama3RoPE(
+                dims=old.dims, max_position_embeddings=int(text.get("max_position_embeddings") or 131072),
+                traditional=getattr(old, "traditional", False), base=float(text.get("rope_theta") or 500000.0),
+                scaling_config=scaling)
+        print(f"llama3 RoPE scaling set on {len(layers)} layers", file=sys.stderr, flush=True)
 
     def _one_bos(self, prompt: str) -> str:
         """The prompt with no <bos> of its own when the tokenizer adds one: a Llama 3.1 template

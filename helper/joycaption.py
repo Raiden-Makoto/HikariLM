@@ -8,7 +8,8 @@ It is prompted the way its makers do: the system prompt from its model card, and
 caption prompts from the official Space (fancyfeast/joy-caption-beta-one, app.py), word for
 word, picked by caption type and length, with the Space's extra options appended. Sampling as
 the model card: temperature 0.6, top_p 0.9, up to 512 new tokens. Its prompt must start with
-one <bos> only (the card warns that two make it worse), which mlx_worker sees to.
+one <bos> only (the card warns that two make it worse), and its Llama 3.1 needs "llama3" RoPE
+scaling, which mlx-vlm's llava does not build: mlx_worker sees to both.
 
 Only copies that kept the vision tower can caption: mlx-vlm conversions (vision_config in their
 config). mlx-lm conversions drop it and cannot see a picture at all.
@@ -71,6 +72,19 @@ def is_captioner(model: str, config: dict | None = None) -> bool:
 def can_see(config: dict | None) -> bool:
     """mlx-vlm copies keep the vision tower; mlx-lm ones lose it and see nothing."""
     return "vision_config" in (config or {})
+
+
+def cannot_load(config: dict | None) -> str:
+    """Why mlx-vlm cannot load this copy, or "". Its llava knows the model type "llava" only, and
+    refuses a rope_scaling other than linear in its text config; the llama3 scaling a copy may keep
+    is put back by mlx_worker after loading instead."""
+    config = config or {}
+    if str(config.get("model_type", "")).lower() != "llava":
+        return f"declares the model type {config.get('model_type')!r}, which only a fork of mlx-vlm loads."
+    scaling = (config.get("text_config") or {}).get("rope_scaling")
+    if isinstance(scaling, dict) and scaling.get("type") != "linear":
+        return "keeps Llama 3.1's rope_scaling in its config, which mlx-vlm's llava refuses to load."
+    return ""
 
 
 def build_prompt(caption_type: str, length: str = "long", extras: tuple[str, ...] = (), name: str = "") -> str:

@@ -155,7 +155,11 @@ LoRAs are for FLUX.2 klein base 4B only. HikariLM does not check or offer them o
 - [x] One `<bos>` only, for every vision model: mlx-vlm adds one when tokenizing (all but the
   Gemma family) and a Llama 3.1 template writes one too; two make JoyCaption caption worse, its
   makers warn. The worker drops the template's when the tokenizer adds its own.
-- [ ] On the Mac: caption a few pictures with the n0kovo copy, in *Read pictures with* and with
-  `make_captions.py`. mlx-vlm 0.8.3's llava applies only linear RoPE scaling, not Llama 3.1's
-  `llama3` scaling; at caption lengths that should matter little, but check the captions read well.
+- [x] **Llama 3.1's RoPE scaling put back.** mlx-vlm 0.8.3's llava builds plain RoPE and refuses
+  a `llama3` `rope_scaling` in its config, so the n0kovo copy has the block removed and ran with
+  35 of its 64 frequency bands wrong. The worker (and `make_captions.py`) puts mlx-vlm's own
+  `Llama3RoPE` on every layer of a JoyCaption, with the config's scaling or Llama 3.1's (factor 8,
+  base 500000, original 8192); its frequencies match transformers' llama3 formula exactly.
+  Copies mlx-vlm cannot load at all are named, with what to get: n-Arno's (model type
+  `llava_joycaption`, for a fork) and any `llava` copy that kept its llama3 `rope_scaling`.
 - [ ] README, `__version__ = "6.0.0-alpha"`, tag `v6.0.0-alpha`.
