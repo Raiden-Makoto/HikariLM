@@ -1,9 +1,10 @@
 """hikarilm joycaption: JoyCaption Beta One from its makers, converted here with mlx-vlm.
 
-Run with the MLX venv's Python (it imports mlx-vlm). It downloads
-fancyfeast/llama-joycaption-beta-one-hf-llava into the Hugging Face cache and converts it to
-8-bit (the language model only; mlx-vlm keeps the vision tower and projector as they are) in
-~/.hikarilm/models/JoyCaption-Beta-One-8bit.
+Run with the MLX venv's Python (it imports mlx-vlm), with 4, 8 or full. It downloads
+fancyfeast/llama-joycaption-beta-one-hf-llava into the Hugging Face cache and converts it, the
+language model to 4- or 8-bit or left in full precision (bf16, as the makers ship it); mlx-vlm
+keeps the vision tower and projector as they are. It goes in ~/.hikarilm/models, in
+JoyCaption-Beta-One-4bit, -8bit or -bf16.
 
 mlx-vlm's llava refuses the "llama3" rope_scaling in the original's text config, so the
 conversion reads a copy of the config without it and the converted config keeps it as
@@ -20,8 +21,7 @@ import tempfile
 from pathlib import Path
 
 ORIGINAL = "fancyfeast/llama-joycaption-beta-one-hf-llava"
-NAME = "JoyCaption-Beta-One-8bit"
-BITS = 8
+CHOICES = {"4": "JoyCaption-Beta-One-4bit", "8": "JoyCaption-Beta-One-8bit", "full": "JoyCaption-Beta-One-bf16"}
 GROUP_SIZE = 64
 SCALING_KEY = "hikarilm_rope_scaling"
 
@@ -48,13 +48,16 @@ def stage(original: Path, folder: Path) -> None:
     (folder / "config.json").write_text(json.dumps(staged_config(config), indent=2), encoding="utf-8")
 
 
-def main() -> None:
+def main(choice: str) -> None:
     from huggingface_hub import snapshot_download
     from mlx_vlm.convert import convert
 
-    out = models_folder() / NAME
+    if choice not in CHOICES:
+        sys.exit(f"Pick 4, 8 or full, not {choice!r}.")
+    name = CHOICES[choice]
+    out = models_folder() / name
     if (out / "config.json").is_file():
-        print(f"{NAME} is already converted, in {out}.")
+        print(f"{name} is already converted, in {out}.")
         return
     print(f"Downloading {ORIGINAL} (about 16 GB) into the Hugging Face cache.", flush=True)
     original = Path(snapshot_download(ORIGINAL, allow_patterns=["*.json", "*.safetensors", "*.jinja", "*.txt"]))
@@ -62,18 +65,22 @@ def main() -> None:
         sys.exit(f"The download in {original} is incomplete. Run  hikarilm joycaption  again.")
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="joycaption-", dir=out.parent) as work:
-        staged, converted = Path(work) / "original", Path(work) / NAME
+        staged, converted = Path(work) / "original", Path(work) / name
         staged.mkdir()
         stage(original, staged)
-        print(f"Converting to {BITS}-bit with mlx-vlm.", flush=True)
-        convert(str(staged), mlx_path=str(converted), quantize=True, q_bits=BITS, q_group_size=GROUP_SIZE)
+        quantize = choice != "full"
+        print(f"Converting to {choice + '-bit' if quantize else 'full precision (bf16)'} with mlx-vlm.", flush=True)
+        if quantize:
+            convert(str(staged), mlx_path=str(converted), quantize=True, q_bits=int(choice), q_group_size=GROUP_SIZE)
+        else:
+            convert(str(staged), mlx_path=str(converted), dtype="bfloat16")
         config = json.loads((converted / "config.json").read_text(encoding="utf-8"))
-        if SCALING_KEY not in config or "quantization" not in config:
-            sys.exit(f"The converted config in {converted} lacks {SCALING_KEY} or quantization; nothing was kept.")
+        if SCALING_KEY not in config or quantize != ("quantization" in config):
+            sys.exit(f"The converted config in {converted} is not what was asked for; nothing was kept.")
         shutil.move(str(converted), str(out))
-    print(f"Done: {out}. Pick {NAME} in Settings, Read pictures with. The original stays in the Hugging Face "
+    print(f"Done: {out}. Pick {name} in Settings, Read pictures with. The original stays in the Hugging Face "
           f"cache ({original.parent.parent}); delete that folder to free its space.")
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1] if len(sys.argv) > 1 else "")

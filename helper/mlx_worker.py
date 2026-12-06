@@ -34,7 +34,7 @@ import time
 
 THINK_OPEN = "<think>"
 EMPTY_THINK = "<think>\n\n</think>\n\n"
-# JoyCaption, by its folder's name (hikarilm joycaption writes JoyCaption-Beta-One-8bit).
+# JoyCaption, by its folder's name (hikarilm joycaption writes JoyCaption-Beta-One-4bit, -8bit or -bf16).
 JOYCAPTION = re.compile(r"joy[-_ ]?caption", re.IGNORECASE)
 # Where a turn ends, in the text of the models we run. A model whose config names a different
 # end token (Qwen2.5 says <|endoftext|>) would otherwise write these and keep going.

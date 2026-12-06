@@ -211,15 +211,21 @@ def update_here(args) -> None:
                               "--port", str(args.port), "--no-browser"])
 
 
-def convert_joycaption() -> None:
-    """Download JoyCaption from its makers and convert it with the MLX venv's mlx-vlm."""
+def convert_joycaption(bits: str | None) -> None:
+    """Download JoyCaption from its makers and convert it with the MLX venv's mlx-vlm, to the
+    precision the user picks."""
     import subprocess
 
     from helper import engine
 
+    while bits not in ("4", "8", "full"):
+        if not sys.stdin.isatty():
+            sys.exit("Say which with --bits 4, --bits 8 or --bits full.")
+        bits = input("JoyCaption in 4-bit, 8-bit or full precision? Type 4, 8 or full: ").strip().lower()
+
     if not engine.prepare(say):
         sys.exit("MLX could not be set up, so JoyCaption cannot be converted.")
-    code = subprocess.call([str(engine.python()), "-m", "helper.joycaption_convert"], cwd=ROOT)
+    code = subprocess.call([str(engine.python()), "-m", "helper.joycaption_convert", bits], cwd=ROOT)
     if code:
         sys.exit(code)
 
@@ -232,6 +238,8 @@ def main() -> None:
     parser.add_argument("--host", default=os.environ.get("HIKARILM_HOST", "127.0.0.1"))
     parser.add_argument("--no-browser", action="store_true", help="do not open the page")
     parser.add_argument("--foreground", action="store_true", help="run in this terminal until Ctrl+C")
+    parser.add_argument("--bits", choices=("4", "8", "full"),
+                        help="joycaption: 4-bit, 8-bit or full precision (asked when left out)")
     parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--after", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--version", action="version", version="HikariLM " + __version__)
@@ -268,7 +276,7 @@ def main() -> None:
         update_here(args)
         return
     if args.action == "joycaption":
-        convert_joycaption()
+        convert_joycaption(args.bits)
         return
     if not args.after:
         install_command()
