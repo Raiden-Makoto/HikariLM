@@ -1,6 +1,6 @@
 """The welcome page's list (/welcome): the models to start with, and which are on this Mac.
 
-The same list as Recommended models in PLAN.md.
+The same list as the models table in README.md.
 """
 
 from __future__ import annotations
