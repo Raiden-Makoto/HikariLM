@@ -49,7 +49,7 @@ async function check() {
   document.querySelector("#start-chatting").hidden = body.chat === 0;
   text.textContent = "HikariLM " + body.version + ". " + (body.chat
     ? "Ready: " + body.chat + (body.chat === 1 ? " chat model is" : " chat models are") + " downloaded."
-    : "No chat model is downloaded yet: start with Qwen3 8B below.");
+    : "No chat model is downloaded yet: start with Qwen3 14B below.");
   // Keep looking while the page is open, so it follows along with a download.
   clearTimeout(timer);
   timer = setTimeout(check, 10000);

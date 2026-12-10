@@ -30,15 +30,15 @@ Open [Chat](http://127.0.0.1:8787/chat) or the [Code editor](http://127.0.0.1:87
 Download a supported MLX model and reload the page. For example:
 
 ```bash
-~/.hikarilm/venv/bin/hf download mlx-community/Qwen3-8B-4bit
+~/.hikarilm/venv/bin/hf download mlx-community/Qwen3-14B-4bit
 ```
 
 | Use | Hugging Face repo | Download |
 |---|---|---|
-| Chat | `mlx-community/Qwen3-8B-4bit` | 4.6 GB |
+| Chat | `mlx-community/Qwen3-14B-4bit` | 8.3 GB |
 | Reasoning | `mlx-community/DeepSeek-R1-0528-Qwen3-8B-4bit` | 4.6 GB |
-| Code | `mlx-community/Qwen2.5-Coder-7B-Instruct-4bit` | 4.3 GB |
-| Read images | `mlx-community/gemma-3-12b-it-4bit` | 8.1 GB |
+| Code | `mlx-community/gemma-4-12b-coder-fable5-composer2.5-4bit` | 6.7 GB |
+| Read images | `mlx-community/gemma-4-12B-it-qat-OptiQ-4bit` | 9.0 GB |
 | Draw images | `mlx-community/FLUX.2-Klein-4B-4bit` | 4.6 GB |
 | Draw images with 18 GB RAM or more | `mlx-community/flux2-klein-9b-4bit` | 9.5 GB |
 | Draw with LoRAs | `mflux-community/flux-2-klein-base-4b-mflux-q4` | 4.6 GB |
@@ -46,6 +46,13 @@ Download a supported MLX model and reload the page. For example:
 | Transcribe speech with a smaller model | `mlx-community/whisper-small-asr-fp16` | 0.5 GB |
 | Read answers aloud | `mlx-community/Kokoro-82M-bf16` | 0.4 GB |
 | BitNet chat | `microsoft/bitnet-b1.58-2B-4T` or the Falcon3 and Falcon-E 1.58-bit families | Varies |
+
+To use Gemma 4 OptiQ, install this compatible package set after the first launch.
+
+```bash
+~/.hikarilm/venv/bin/python -m pip install mlx-optiq==0.8.11 mlx==0.32.4 \
+  mlx-lm==0.32.2 mlx-vlm==0.6.4 mlx-audio==0.4.6 transformers==5.12.1
+```
 
 - Run `hikarilm restart` after downloading your first FLUX, Kokoro, or Whisper model to set up its environment. Choose a Whisper `-asr-` repo that includes its tokenizer. See the [picture setup guide](http://127.0.0.1:8787/setup/pictures) for FLUX.2 klein.
 - Add LoRAs for FLUX.2 klein base 4B in Settings from a local `.safetensors` file or a Hugging Face repo. Choose the adapter and its strength under Options. See the [LoRA guide](http://127.0.0.1:8787/setup/lora) for training and captioning.
