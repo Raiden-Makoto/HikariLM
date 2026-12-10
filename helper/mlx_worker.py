@@ -1,7 +1,8 @@
 """Run one MLX model and answer chats with it, one at a time.
 
 The helper starts this with the Python in ~/.hikarilm/venv, where mlx-lm and
-mlx-vlm are installed; the helper itself never imports MLX. It loads the model
+mlx-vlm are installed; the helper itself never imports MLX. OptiQ checkpoints
+with vision sidecars use OptiQ for image input. The worker loads the model
 given on the command line once, then reads one JSON command per line on stdin
 and writes JSON lines on stdout:
 
@@ -327,7 +328,7 @@ class TextModel:
         self.model, self.tokenizer = load_bitnet(path, settings) if settings else load(path)
         fill_template(getattr(self.tokenizer, "_tokenizer", self.tokenizer), path)
         _stop_at_turn_ends(self.tokenizer)
-        sampling = _sampling(path)
+        sampling = self.sampling = _sampling(path)
         self.sampler = make_sampler(temp=sampling["temperature"], top_p=sampling["top_p"], top_k=sampling["top_k"])
         template = str(getattr(self.tokenizer, "chat_template", "") or "")
         self.template_switch = "enable_thinking" in template
@@ -416,6 +417,95 @@ class TextModel:
             self.cache, self.cached = None, []
         _clear_cache(self.mx)
         yield _counts(last, len(ids), stop.is_set())
+
+
+def optiq_vision(path: str) -> bool:
+    """Whether the checkpoint declares or ships an OptiQ vision sidecar."""
+    folder = Path(path)
+    if (folder / "optiq_vision.safetensors").is_file():
+        return True
+    try:
+        config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(config, dict) and bool(config.get("optiq_vision"))
+
+
+class OptiQModel(TextModel):
+    """Use the same language weights for text chat and OptiQ sidecar vision."""
+
+    def __init__(self, path: str) -> None:
+        try:
+            import optiq  # noqa: F401 - registers model types with mlx-lm before load
+        except ModuleNotFoundError as error:
+            if error.name != "optiq":
+                raise
+            raise RuntimeError("This checkpoint needs mlx-optiq in the HikariLM MLX environment.") from error
+        super().__init__(path)
+        self.path = path
+        self.vision = None
+
+    def chat(self, request: dict, stop: threading.Event):
+        messages = request["messages"]
+        if not any(message.get("images") for message in messages):
+            yield from super().chat(request, stop)
+            return
+
+        if self.vision is None:
+            from optiq.runtime.engine import OptiqEngine
+
+            self.vision = OptiqEngine.from_loaded(self.model, self.tokenizer, self.path)
+
+        chat = tool_chat(messages, request.get("tools"), request.get("tools_text"), False)
+        prompt_tokens = sum(len(message["content"]) for message in chat) // 3
+        # tool_chat may prepend system instructions before the original turns.
+        for message, turn in zip(messages, chat[-len(messages):]):
+            images = message.get("images") or []
+            if images:
+                # Pass uploaded bytes as data URLs. OptiQ also accepts paths and remote URLs.
+                turn["content"] = [
+                    {"type": "image", "image": "data:;base64," + image.split(",", 1)[-1]}
+                    for image in images
+                ] + [{"type": "text", "text": turn["content"]}]
+                prompt_tokens += 300 * len(images)
+
+        sampling = dict(self.sampling)
+        for key in ("temperature", "top_p"):
+            if request.get(key) is not None:
+                sampling[key] = float(request[key])
+        pieces = self.vision.generate_stream(
+            "", messages=chat, max_tokens=_room(request, prompt_tokens),
+            enable_thinking=bool(request.get("think")), **sampling)
+        detokenizer = self.tokenizer.detokenizer
+        detokenizer.reset()
+        turn_end = TurnEnd()
+        last = {}
+        generated = 0
+        eos = False
+        try:
+            for generated, last in enumerate(pieces, 1):
+                eos = last["token"] in self.tokenizer.eos_token_ids
+                if eos:
+                    break
+                detokenizer.add_token(last["token"])
+                if text := turn_end.feed(detokenizer.last_segment):
+                    yield {"text": text}
+                if stop.is_set() or turn_end.ended:
+                    break
+        finally:
+            pieces.close()
+            _clear_cache(self.mx)
+        if not turn_end.ended:
+            detokenizer.finalize()
+            if rest := turn_end.feed(detokenizer.last_segment) + turn_end.flush():
+                yield {"text": rest}
+        tokens = last.get("prompt_tokens", 0)
+        prefill = last.get("prefill_time_s", 0)
+        stopped = stop.is_set()
+        yield {"done": True, "stopped": stopped,
+               "reason": "stop" if stopped or eos or turn_end.ended else "length",
+               "prompt_tokens": tokens, "tokens": generated,
+               "prompt_tps": tokens / prefill if prefill else 0, "tps": last.get("decode_tps", 0)}
 
 
 class VisionModel:
@@ -651,6 +741,8 @@ def main() -> None:
             from nomic_mlx import Embedder
 
             runner = Embedder(args.model)
+        elif optiq_vision(args.model):
+            runner = OptiQModel(args.model)
         else:
             runner = (VisionModel if args.vision else TextModel)(args.model)
     except Exception as error:  # noqa: BLE001 - any load failure is reported, then the process ends
