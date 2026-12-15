@@ -470,6 +470,11 @@ def _template(folder: Path) -> str:
     return text
 
 
+def _uses_vision(model: str, config: dict) -> bool:
+    # This MLX conversion produced garbled text with MLX-VLM and works with MLX-LM.
+    return "vision_config" in config and model != "mlx-community/DeepSeek-V4-Pro-Qwen3.5-9B-4bit"
+
+
 def show(model: str) -> dict:
     """The model's shape from its config.json: what budget.py and thinking.py read."""
     folder = _folder(model)
@@ -485,7 +490,7 @@ def show(model: str) -> dict:
         if isinstance(text.get(field), int):
             info[f"{arch}.{key}"] = text[field]
     capabilities = ["completion"]
-    if "vision_config" in config:
+    if _uses_vision(model, config):
         capabilities.append("vision")
     template = _template(folder)
     if THINKERS.search(model) or "<think>" in template or "enable_thinking" in template:
@@ -579,7 +584,7 @@ def _ready(model: str, picture: dict | None = None, lora: dict | None = None) ->
             flags += ["--lora", lora["path"], "--lora-strength", str(lora["strength"])]
     else:
         folder = _folder(model)
-        flags = ["--vision"] if "vision_config" in (_config(folder) or {}) else []
+        flags = ["--vision"] if _uses_vision(model, _config(folder) or {}) else []
     if _worker is not None and _worker.model == model and _worker.flags == flags and _worker.alive():
         return _worker
     _end()

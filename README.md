@@ -36,7 +36,7 @@ Download a supported MLX model and reload the page. For example:
 | Use | Hugging Face repo | Download |
 |---|---|---|
 | Everyday chat and image reading | `mlx-community/Qwen3.5-9B-4bit` | 6.0 GB |
-| Deep reasoning | `mlx-community/DeepSeek-R1-0528-Qwen3-8B-4bit` | 4.6 GB |
+| Deep reasoning and proof drafting | `mlx-community/DeepSeek-V4-Pro-Qwen3.5-9B-4bit` | 6.0 GB |
 | Code | `mlx-community/gemma-4-12b-coder-fable5-composer2.5-4bit` | 6.7 GB |
 | Draw images | `mlx-community/FLUX.2-Klein-4B-4bit` | 4.6 GB |
 | Draw images with 18 GB RAM or more | `mlx-community/flux2-klein-9b-4bit` | 9.5 GB |
@@ -53,7 +53,7 @@ Download a supported MLX model and reload the page. For example:
 ## Features
 
 - **Chat and files.** Attach images, text, code, PDFs, Word files, and Excel files. HikariLM summarizes long chats and can search earlier chats for relevant context.
-- **Code editor.** Open a project folder, send files or selected lines to chat, and review generated edits before saving. Add standing instructions in Settings or project instructions in `HIKARILM.md`, `AGENTS.md`, `CLAUDE.md`, or `.cursorrules`.
+- **Code editor.** Browse nested project folders, search up to 200 files and folders, and send the open file, named files, or selected lines to chat. Apply shows an inline diff. Accept or reject changes individually or all at once, then save. Add standing instructions in Settings or project instructions in `HIKARILM.md`, `AGENTS.md`, `CLAUDE.md`, or `.cursorrules`.
 - **Pictures.** Generate images from prompts and up to four references. Use *Rewrite* to refine a prompt or send a follow-up to edit the last picture.
 - **Voice.** Use the microphone by *Attach* to dictate a message or select *Listen* under a reply to hear it.
 - **Python.** Supported chat models can run Python in a local sandbox for calculations and plots. Select *Ran Python* to see the code and output.
