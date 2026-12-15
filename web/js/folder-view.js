@@ -11,6 +11,8 @@ import { openFileAt } from "./file-actions.js";
 import { syncApplyButtons } from "./apply.js";
 import { showFolderRules } from "./rules.js";
 
+const expandedFolders = new Set();
+
 export function closeFile() {
   state.openToken += 1;
   state.openPath = "";
@@ -25,27 +27,58 @@ export function closeFile() {
 
 export function renderFiles() {
   const files = state.allFiles;
-  const cut = state.filesCut;
+  const folders = state.allFolders;
   syncApplyButtons();
   showFolderRules();
   const needle = fileFilter.value.trim().toLowerCase();
-  const shown = needle ? files.filter((path) => path.toLowerCase().includes(needle)) : files;
+  const matches = (path) => path.toLowerCase().includes(needle);
+  const shownFiles = needle ? files.filter(matches) : files;
+  const shownFolders = needle ? folders.filter(matches) : folders;
   fileList.replaceChildren();
-  for (const path of shown) {
+  const lists = new Map([["", fileList]]);
+  const listFor = (path) => {
+    if (lists.has(path)) return lists.get(path);
+    const slash = path.lastIndexOf("/");
+    const parent = listFor(path.substring(0, slash));
+    const item = document.createElement("li");
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = path.slice(slash + 1);
+    summary.title = path;
+    details.open = Boolean(needle) || expandedFolders.has(path) || state.openPath.startsWith(path + "/");
+    if (!needle) {
+      details.addEventListener("toggle", () => {
+        if (!fileList.contains(details)) return;
+        if (details.open) expandedFolders.add(path);
+        else expandedFolders.delete(path);
+      });
+    }
+    const list = document.createElement("ul");
+    details.append(summary, list);
+    item.append(details);
+    parent.append(item);
+    lists.set(path, list);
+    return list;
+  };
+  for (const path of shownFolders) listFor(path);
+  for (const path of shownFiles) {
+    const slash = path.lastIndexOf("/");
     const item = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = path;
+    button.textContent = path.slice(slash + 1);
     button.title = path;
     if (path === state.openPath) button.setAttribute("aria-current", "true");
     button.addEventListener("click", () => openFileAt(path));
     item.append(button);
-    fileList.append(item);
+    listFor(path.substring(0, slash)).append(item);
   }
-  if (!files.length) folderNote.textContent = "No files of a kind this page opens in " + state.folderName + ".";
-  else if (needle) folderNote.textContent = shown.length + " of " + files.length + " files match.";
-  else if (cut) folderNote.textContent = "Showing the first " + files.length + " files. This is meant for a small folder.";
-  else folderNote.textContent = files.length + (files.length === 1 ? " file in " : " files in ") + state.folderName + ".";
+  const count = (items, word) => items.length + " " + word + (items.length === 1 ? "" : "s");
+  const shown = count(shownFiles, "file") + " and " + count(shownFolders, "folder");
+  if (!files.length && !folders.length) folderNote.textContent = "No supported files or folders in " + state.folderName + ".";
+  else if (needle) folderNote.textContent = shown + " match.";
+  else folderNote.textContent = shown + " in " + state.folderName + ".";
+  if (state.filesCut) folderNote.textContent += " Showing the first " + (files.length + folders.length) + " items.";
 }
 
 // Returns true when the folder was opened.
@@ -69,7 +102,9 @@ async function openSource(next, quiet = false) {
     state.source = next.kind === "helper" ? helperSource(body.root) : next;
     state.folderName = body.name;
     state.allFiles = body.files;
+    state.allFolders = body.folders || [];
     state.filesCut = body.cut;
+    expandedFolders.clear();
     fileFilter.value = "";
     fileFilter.disabled = false;
     folderLabel.textContent = state.source.label;
@@ -85,6 +120,8 @@ async function openSource(next, quiet = false) {
     state.source = null;
     refreshFileButtons();
     state.allFiles = [];
+    state.allFolders = [];
+    state.filesCut = false;
     fileFilter.disabled = true;
     folderLabel.textContent = "No folder open";
     fileList.replaceChildren();

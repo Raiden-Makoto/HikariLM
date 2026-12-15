@@ -10,8 +10,7 @@ const LOCAL_EXTENSIONS = new Set(("txt md rst log csv tsv json jsonl jsonc yaml 
   "java kt go rs rb php swift cs scala lua pl js ts jsx tsx sh sql tex").split(" "));
 const LOCAL_NAMES = new Set(["makefile", "dockerfile", "readme", "license", ".cursorrules"]);
 const LOCAL_SKIP = new Set(["node_modules", "__pycache__", "venv"]);
-const LOCAL_MAX_FILES = 200;
-const LOCAL_MAX_DEPTH = 4;
+const LOCAL_MAX_ENTRIES = 200;
 
 function localAllowed(name) {
   const lower = name.toLowerCase();
@@ -98,32 +97,47 @@ export function localSource(root) {
     root,
     label: root.name + "  (on this computer)",
     async list() {
-      const found = [];
+      const files = [];
+      const folders = [];
+      const pending = [[root, ""]];
       let cut = false;
-      const walk = async (directory, prefix, depth) => {
-        const entries = [];
-        for await (const [name, entry] of directory.entries()) entries.push([name, entry]);
-        entries.sort((a, b) => (a[0].toLowerCase() < b[0].toLowerCase() ? -1 : a[0].toLowerCase() > b[0].toLowerCase() ? 1 : 0));
-        for (const [name, entry] of entries) {
-          if (cut) return;
-          if (entry.kind === "directory") {
-            if (name.startsWith(".") || LOCAL_SKIP.has(name) || depth >= LOCAL_MAX_DEPTH) continue;
-            await walk(entry, prefix + name + "/", depth + 1);
-          } else if (localAllowed(name)) {
-            if (found.length >= LOCAL_MAX_FILES) {
+      try {
+        // Match the helper's listing order so shallow entries get space first.
+        for (let index = 0; index < pending.length && !cut; index += 1) {
+          const [directory, prefix] = pending[index];
+          const entries = [];
+          try {
+            for await (const [name, entry] of directory.entries()) entries.push([name, entry]);
+          } catch (error) {
+            if (directory !== root && ["NotFoundError", "NotAllowedError", "SecurityError"].includes(error.name)) continue;
+            throw error;
+          }
+          entries.sort(([a], [b]) => {
+            const left = a.toLowerCase();
+            const right = b.toLowerCase();
+            if (left !== right) return left < right ? -1 : 1;
+            return a < b ? -1 : a > b ? 1 : 0;
+          });
+          for (const [name, entry] of entries) {
+            const isFolder = entry.kind === "directory";
+            if (isFolder ? name.startsWith(".") || LOCAL_SKIP.has(name) : !localAllowed(name)) continue;
+            if (files.length + folders.length === LOCAL_MAX_ENTRIES) {
               cut = true;
-              return;
+              break;
             }
-            found.push(prefix + name);
+            const path = prefix + name;
+            if (isFolder) {
+              folders.push(path);
+              pending.push([entry, path + "/"]);
+            } else {
+              files.push(path);
+            }
           }
         }
-      };
-      try {
-        await walk(root, "", 0);
       } catch (error) {
         throw localFailure(error, root.name);
       }
-      return { root: root.name, name: root.name, files: found, cut };
+      return { root: root.name, name: root.name, files, folders, cut };
     },
     async read(path) {
       try {

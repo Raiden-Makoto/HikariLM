@@ -10,11 +10,11 @@ import codecs
 import hashlib
 import os
 import tempfile
+from collections import deque
 from pathlib import Path
 
 MAX_FILE = 500_000
-MAX_FILES = 200
-MAX_DEPTH = 4
+MAX_ENTRIES = 200
 
 EXTENSIONS = {
     ".txt", ".md", ".rst", ".log", ".csv", ".tsv", ".json", ".jsonl", ".jsonc", ".yaml", ".yml", ".toml",
@@ -94,32 +94,36 @@ def allowed(name: str) -> bool:
 
 def listing(raw_root: object) -> dict:
     root = open_root(raw_root)
-    found: list[str] = []
+    files: list[str] = []
+    folders: list[str] = []
+    pending = deque([root])
     cut = False
 
-    def walk(folder: Path, depth: int) -> None:
-        nonlocal cut
+    # Give shallow entries room before descending into a large subfolder.
+    while pending and not cut:
         try:
-            entries = sorted(os.scandir(folder), key=lambda e: e.name.lower())
+            with os.scandir(pending.popleft()) as children:
+                entries = sorted(children, key=lambda entry: (entry.name.lower(), entry.name))
         except OSError:
-            return
+            continue
         for entry in entries:
-            if cut:
-                return
-            if entry.is_symlink():
+            directory = entry.is_dir(follow_symlinks=False)
+            if directory and (entry.name.startswith(".") or entry.name in SKIP_DIRS):
                 continue
-            if entry.is_dir():
-                if entry.name.startswith(".") or entry.name in SKIP_DIRS or depth >= MAX_DEPTH:
-                    continue
-                walk(Path(entry.path), depth + 1)
-            elif entry.is_file() and allowed(entry.name):
-                if len(found) >= MAX_FILES:
-                    cut = True
-                    return
-                found.append(Path(entry.path).relative_to(root).as_posix())
+            if not directory and not (allowed(entry.name) and entry.is_file(follow_symlinks=False)):
+                continue
+            if len(files) + len(folders) == MAX_ENTRIES:
+                cut = True
+                break
+            path = Path(entry.path)
+            relative = path.relative_to(root).as_posix()
+            if directory:
+                folders.append(relative)
+                pending.append(path)
+            else:
+                files.append(relative)
 
-    walk(root, 0)
-    return {"root": str(root), "name": root.name or str(root), "files": found, "cut": cut}
+    return {"root": str(root), "name": root.name or str(root), "files": files, "folders": folders, "cut": cut}
 
 
 def _inside(raw_root: object, rel: object) -> tuple[Path, Path]:

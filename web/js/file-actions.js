@@ -37,7 +37,12 @@ export async function openFileAt(path, force = false) {
     }));
     fileList.querySelectorAll("button").forEach((button) => {
       if (button.title !== state.openPath) button.removeAttribute("aria-current");
-      else button.setAttribute("aria-current", "true");
+      else {
+        button.setAttribute("aria-current", "true");
+        for (let folder = button.closest("details"); folder; folder = folder.parentElement.closest("details")) {
+          folder.open = true;
+        }
+      }
     });
   } catch (error) {
     if (token !== state.openToken) return;
@@ -77,6 +82,7 @@ export async function saveOpenFile() {
 export async function refreshList() {
   const body = await state.source.list();
   state.allFiles = body.files;
+  state.allFolders = body.folders || [];
   state.filesCut = body.cut;
   renderFiles();
 }

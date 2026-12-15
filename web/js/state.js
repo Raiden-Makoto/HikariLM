@@ -4,6 +4,7 @@
 export const state = {
   activeRequest: null,
   allFiles: [],
+  allFolders: [],
   attached: [],
   chatId: null,
   chats: [],
