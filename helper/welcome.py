@@ -13,20 +13,14 @@ GROUPS = ("Chat", "Pictures", "Voice", "Optional")
 BITNET = "<bitnet model>"
 
 RECOMMENDED = [
-    {"group": "Chat", "name": "Qwen3 14B", "repo": "mlx-community/Qwen3-14B-4bit", "download": "8.3 GB",
-     "for": "Everyday chat, thinking or not",
-     "note": "The one to start with. Follows Let models think in Settings: off, it answers straight away; "
-             "on, it works things out first. Runs Python for math and plots."},
+    {"group": "Chat", "name": "Qwen3.5 9B", "repo": "mlx-community/Qwen3.5-9B-4bit", "download": "6.0 GB",
+     "for": "Everyday chat and image reading",
+     "note": "The one to start with. It can answer questions and read attached pictures."},
     {"group": "Chat", "name": "DeepSeek R1 8B", "repo": "mlx-community/DeepSeek-R1-0528-Qwen3-8B-4bit",
-     "download": "4.6 GB", "for": "Dense reasoning, math and step-by-step analysis",
-     "note": "Always thinks, at length, which is what it is for: hard math, proofs, logic and working a "
-             "problem through step by step. Slow on simple questions; use Qwen3 for those."},
+     "download": "4.6 GB", "for": "Deep reasoning",
+     "note": "For working through proofs and multi-step problems."},
     {"group": "Chat", "name": "Gemma 4 12B Coder", "repo": "mlx-community/gemma-4-12b-coder-fable5-composer2.5-4bit",
      "download": "6.7 GB", "for": "Code", "note": "For the code editor and code questions."},
-    {"group": "Chat", "name": "Gemma 4 12B OptiQ", "repo": "mlx-community/gemma-4-12B-it-qat-OptiQ-4bit",
-     "download": "9.0 GB",
-     "for": "Reading pictures",
-     "note": "Reads attached pictures and chats. Follow the OptiQ setup in the README before using it."},
     {"group": "Pictures", "name": "FLUX.2 klein 4B", "repo": imagegen.SUGGESTED, "download": "4.6 GB",
      "for": "Drawing pictures",
      "note": "For Macs with less than 18 GB of RAM, and the quicker one."},
