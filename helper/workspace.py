@@ -35,6 +35,10 @@ class Conflict(WorkspaceError):
     """The file changed on disk after the page opened it."""
 
 
+class MissingFile(WorkspaceError):
+    """The requested file does not exist."""
+
+
 def open_root(raw: object) -> Path:
     if not isinstance(raw, str) or not raw.strip():
         raise WorkspaceError("Type the path of a folder to open.")
@@ -136,7 +140,7 @@ def _inside(raw_root: object, rel: object) -> tuple[Path, Path]:
     try:
         resolved = target.resolve(strict=True)
     except (FileNotFoundError, NotADirectoryError):
-        raise WorkspaceError(f"{rel} is not in the folder any more.") from None
+        raise MissingFile(f"{rel} is not in the folder any more.") from None
     except OSError as error:
         raise WorkspaceError(f"Cannot open {rel}: {error.strerror or error}.") from None
     if root != resolved and root not in resolved.parents:
@@ -262,20 +266,34 @@ def _new_target(raw_root: object, rel: object) -> tuple[Path, Path]:
     return root, target
 
 
-def create(raw_root: object, rel: object) -> dict:
-    """Make a new, empty file. An existing file is never replaced."""
+def create(raw_root: object, rel: object, text: object = "") -> dict:
+    """Create a file with its initial text, without replacing an existing file."""
     root, target = _new_target(raw_root, rel)
+    if not isinstance(text, str):
+        raise WorkspaceError("There is no text to save.")
+    data = text.encode("utf-8")
+    if len(data) > MAX_FILE:
+        raise WorkspaceError("The file would be over 500 KB, so it was not saved.")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        with open(target, "xb"):
-            pass
+        if data:
+            fd, temp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                os.link(temp, target)
+            finally:
+                os.unlink(temp)
+        else:
+            with open(target, "xb"):
+                pass
     except FileExistsError:
         raise WorkspaceError(f"{target.name} already exists in that folder.") from None
     except PermissionError:
         raise WorkspaceError(f"No permission to create {target.name} there.") from None
     except OSError as error:
         raise WorkspaceError(f"Could not create {target.name}: {error.strerror or error}.") from None
-    return {"path": target.relative_to(root).as_posix()}
+    return {"path": target.relative_to(root).as_posix(), "version": _version(data)}
 
 
 def remove(raw_root: object, rel: object) -> dict:

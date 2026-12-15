@@ -392,9 +392,11 @@ async function pictureKey(image) {
 
 export async function saveChat() {
   try {
+    const latestProjectFiles = new Map();
     for (const message of state.messages) {
       for (const file of message.files || []) {
         if (file.image && !file.key) file.key = await pictureKey(file.image);
+        if (file.kind === "project" && typeof file.text === "string") latestProjectFiles.set(file.name, file);
       }
     }
     const response = await fetch("/api/chats/" + state.chatId, {
@@ -404,8 +406,11 @@ export async function saveChat() {
         model: modelSelect.value,
         messages: state.messages.map((message) => ({
           ...message,
-          files: message.files?.map((file) =>
-            file.image ? { name: file.name, kind: "image", key: file.key } : file),
+          files: message.files?.map((file) => {
+            if (file.image) return { name: file.name, kind: "image", key: file.key };
+            if (file.kind === "project" && latestProjectFiles.get(file.name) !== file) return { name: file.name, kind: "project" };
+            return file;
+          }),
         })),
       }),
     });

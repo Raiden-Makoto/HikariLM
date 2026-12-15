@@ -16,6 +16,7 @@ export const state = {
   openPath: "",
   openToken: 0,
   openVersion: "",
+  proposedFile: false,
   rewrite: null,
   // "change" or "new" when the user turned the change note the other way.
   changeChoice: "",

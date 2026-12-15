@@ -78,9 +78,10 @@ export function editPrompt(message, block, answer) {
     const later = state.messages.length - index - replyCount(index);
     if (later > 0 && !confirm("This also removes the " + later + (later === 1 ? " message" : " messages") +
         " after it. Send the edited message?")) return;
-    // Chats are saved without their pictures, so a reloaded chat has only their names.
-    const files = (message.files || []).filter((file) => file.image || typeof file.text === "string");
-    const lost = (message.files || []).length - files.length;
+    // Pull fresh project context on Send. Saved pictures need to be attached again.
+    const attachments = (message.files || []).filter((file) => file.kind !== "project");
+    const files = attachments.filter((file) => file.image || typeof file.text === "string");
+    const lost = attachments.length - files.length;
     await dropFrom(index);
     clearRewrite();
     messageBox.value = text;

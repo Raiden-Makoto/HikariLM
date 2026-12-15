@@ -69,7 +69,7 @@ export function addTurn(role, text, thought, files, message, question) {
       block.append(actions);
     }
   } else if (text) {
-    updateApply(answer, question);
+    if (!message?.incomplete) updateApply(answer, question);
     if (message) addListenButton(block, message);
   }
   log.append(block);
@@ -141,7 +141,9 @@ export function updateApply(answer, question) {
       button.dataset.lang = box.dataset.lang || "";
       button.dataset.path = path;
       button.question = question;
-      button.addEventListener("click", () => applyOne(box.querySelector("code").textContent, path));
+      button.addEventListener("click", () => {
+        if (button.dataset.target) applyOne(box.querySelector("code").textContent, button.dataset.target);
+      });
       box.querySelector(".code-head").append(button);
     }
     // A change across several files: their blocks one after another, file by file.

@@ -17,6 +17,7 @@ export function closeFile() {
   state.openToken += 1;
   state.openPath = "";
   state.openVersion = "";
+  state.proposedFile = false;
   state.savedText = "";
   if (editor) editor.close();
   showPreview(false);

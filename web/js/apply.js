@@ -1,12 +1,8 @@
-// Apply, the way Cursor does it. A code block from a reply goes into the file
-// it names (made first if it is new), merged with what is there: exactly when
-// the block's unchanged lines show where it belongs, otherwise by the chosen
-// model, which writes the whole file back. The result is shown as changes to
-// accept or reject one by one, and nothing reaches the disk until Save.
+// Merge a reply’s code into an editor draft for review before saving.
 import { state } from "./state.js";
 import { isMac, modKeys, modelSelect, plainError, status } from "./core.js";
-import { discardOk, editor, editorText, fileNote, hasEdits, loadEditor, previewShown, showPreview } from "./files.js";
-import { openFileAt, refreshList, saveOpenFile } from "./file-actions.js";
+import { discardOk, editor, editorText, fileNote, hasEdits, loadEditor, previewShown, refreshFileButtons, showPreview } from "./files.js";
+import { saveOpenFile, showEditorFile } from "./file-actions.js";
 import { closeFile } from "./folder-view.js";
 import { modelLabel, refreshState } from "./models.js";
 import { setBusy } from "./turns.js";
@@ -16,25 +12,25 @@ const reviewBox = document.querySelector("#review");
 const reviewText = document.querySelector("#review-text");
 const acceptButton = document.querySelector("#review-accept");
 const rejectButton = document.querySelector("#review-reject");
-// A file Apply made, still empty on disk. Rejecting its code removes it again.
-let madeForApply = "";
+let applying = false;
 
 // Each Apply shows only where applyTarget says the block belongs, which can change as
 // files open and the file list loads.
 export function syncApplyButtons() {
   const place = {
-    files: state.allFiles || [], folderName: state.folderName || "", openPath: state.openPath || "",
+    files: state.allFiles || [], folderName: state.folderName || "",
     root: state.source?.kind === "helper" ? state.source.root : "",
   };
   for (const button of document.querySelectorAll(".code-apply")) {
     const target = applyTarget({ lang: button.dataset.lang || "", path: button.dataset.path || "" },
       button.question, place);
+    button.dataset.target = target;
     button.hidden = !target;
     if (target) button.title = "Put this into " + target + ", to accept or reject change by change";
   }
   for (const all of document.querySelectorAll(".apply-all")) {
     const blocks = applicable(all.answer);
-    const files = new Set(blocks.map((block) => block.path || state.openPath)).size;
+    const files = new Set(blocks.map((block) => block.path)).size;
     all.hidden = blocks.length < 2;
     all.textContent = files > 1 ? "Apply all, " + files + " files" : "Apply all " + blocks.length + " changes";
   }
@@ -43,7 +39,7 @@ export function syncApplyButtons() {
 // The blocks of a reply that Apply would put somewhere, in the order they come.
 function applicable(answer) {
   return [...answer.querySelectorAll(".code-apply")].filter((button) => !button.hidden)
-    .map((button) => ({ code: button.closest(".code-block").querySelector("code").textContent, path: button.dataset.path || "" }));
+    .map((button) => ({ code: button.closest(".code-block").querySelector("code").textContent, path: button.dataset.target, source: state.source }));
 }
 
 // Apply all: a reply's blocks go in one after another, each reviewed as Apply does. When a
@@ -55,11 +51,11 @@ nextButton.type = "button";
 nextButton.className = "choice apply-next";
 nextButton.addEventListener("click", async () => {
   const next = queue[0];
-  if (!next) return;
-  const target = next.path || state.openPath;
+  if (!next || next.source !== state.source || applying || state.saving || state.activeRequest || editor?.changesLeft()) return;
+  const target = next.path;
   if (hasEdits() && target !== state.openPath) {
     await saveOpenFile();
-    if (hasEdits()) return;
+    if (hasEdits() || queue[0] !== next || next.source !== state.source) return;
   }
   queue.shift();
   await applyQueued(next);
@@ -67,11 +63,13 @@ nextButton.addEventListener("click", async () => {
 
 // One block, from its own Apply: whatever Apply all was going through is dropped.
 export function applyOne(code, path) {
+  if (!canApply()) return;
   queue = [];
   return applyCode(code, path);
 }
 
 export async function applyAll(answer) {
+  if (!canApply()) return;
   const blocks = applicable(answer);
   if (!blocks.length) return;
   queue = blocks.slice(1);
@@ -84,65 +82,73 @@ async function applyQueued(block) {
 }
 
 function offerNext() {
+  if (queue[0]?.source !== state.source) queue = [];
   if (!queue.length) return;
-  const target = queue[0].path || state.openPath;
+  const target = queue[0].path;
   const saving = hasEdits() && target !== state.openPath;
   nextButton.textContent = (saving ? "Save and next: " : "Next: ") + target + " (" + queue.length + " left)";
   fileNote.append(" ", nextButton);
 }
 
-export async function applyCode(code, named) {
-  if (state.activeRequest) {
-    fileNote.textContent = "Wait for the reply to finish, then apply.";
-    return;
-  }
-  if (!state.source) {
+function canApply() {
+  if (state.activeRequest || applying || state.saving) {
+    fileNote.textContent = "Wait for the current operation to finish, then apply.";
+  } else if (editor?.changesLeft()) {
+    fileNote.textContent = "Accept or reject the current changes first.";
+  } else if (!state.source) {
     fileNote.textContent = "Open a folder first, then apply the code.";
-    return;
+  } else {
+    return true;
   }
-  let path = state.openPath;
-  if (named) {
-    const found = resolvePath(named, state.allFiles, state.folderName,
-      state.source.kind === "helper" ? state.source.root : "");
-    if (!found) {
-      fileNote.textContent = named + " is not inside " + state.folderName + ", so the code was not applied.";
-      return;
-    }
-    path = found.path;
-    if (path !== state.openPath) {
-      if (!discardOk()) return;
-      // The file list can be cut short, so a file missing from it may still be there.
-      const exists = found.exists || (await state.source.read(path).then(() => true, () => false));
-      if (!exists) {
-        try {
-          await state.source.create(path);
-        } catch (error) {
-          fileNote.textContent = path + " could not be made: " + plainError(error.message);
-          return;
-        }
-        madeForApply = path;
-        await refreshList().catch(() => {});
-      }
-      await openFileAt(path, true);
-      if (state.openPath !== path) return;
-    }
-  }
-  if (!path) {
-    fileNote.textContent = "Open a file first, then apply the code.";
-    return;
-  }
-  await loadEditor();
-  if (previewShown()) showPreview(false);
-  const current = editorText();
-  const merged = mergeEdit(current, code) ?? (await mergeWithModel(path, current, code));
-  if (merged === null) return;
-  if (state.openPath !== path || editorText() !== current) {
-    fileNote.textContent = "The file changed while the code was being fitted in, so nothing was applied. Press Apply again.";
-    return;
-  }
-  if (editor.review(merged)) return true;
-  fileNote.textContent = "That code is already in " + path + ".";
   return false;
+}
+
+export async function applyCode(code, named) {
+  if (!canApply()) return false;
+  const { source, openPath, openToken } = state;
+  const before = editorText();
+  const found = named ? resolvePath(named, state.allFiles, state.folderName, source.kind === "helper" ? source.root : "") : { path: openPath };
+  if (!found?.path) {
+    fileNote.textContent = named ? "Could not identify a unique file for " + named + "." : "Open a file first, then apply the code.";
+    return false;
+  }
+  const path = found.path;
+  if (path !== openPath && !discardOk()) return false;
+  applying = true;
+  try {
+    let target = null;
+    if (path !== openPath) {
+      try {
+        target = await source.read(path);
+      } catch (error) {
+        if (!error.missing || found.exists) throw error;
+        target = { path, text: "" };
+      }
+    }
+    const current = target ? target.text : before;
+    const merged = mergeEdit(current, code) ?? (await mergeWithModel(path, current, code));
+    if (merged === null) return false;
+    await loadEditor();
+    if (source !== state.source || openToken !== state.openToken || editorText() !== before) {
+      fileNote.textContent = "The open file changed while Apply was working. Press Apply again.";
+      return false;
+    }
+    if (merged === current) {
+      fileNote.textContent = "That code is already in " + path + ".";
+      return false;
+    }
+    if (target) {
+      state.openToken += 1;
+      showEditorFile(target);
+    }
+    if (previewShown()) showPreview(false);
+    return Boolean(editor.review(merged));
+  } catch (error) {
+    fileNote.textContent = "Not applied: " + plainError(error.message);
+    return false;
+  } finally {
+    applying = false;
+  }
 }
 
 // Like Cursor's apply model: the chosen model gets the file and the block and
@@ -162,6 +168,7 @@ async function mergeWithModel(path, current, code) {
   setBusy(true);
   say("Fitting the code into " + path + " with " + modelLabel(model) + "…");
   let reply = "";
+  let finished = false;
   try {
     const response = await fetch("/api/apply", {
       method: "POST",
@@ -185,6 +192,7 @@ async function mergeWithModel(path, current, code) {
         if (event.error) throw new Error(event.error);
         if (event.hikarilm === "answer_was_thinking") reply = "";
         if (event.hikarilm) continue;
+        if (event.done) finished = event.done_reason !== "length";
         const piece = event.message?.content || "";
         if (!piece) continue;
         reply += piece;
@@ -201,7 +209,7 @@ async function mergeWithModel(path, current, code) {
     refreshState().catch(() => {});
   }
   let merged = fileFromReply(reply);
-  if (merged === null || !merged.trim()) {
+  if (!finished || merged === null || !merged.trim()) {
     fileNote.textContent = modelLabel(model) + " did not write the whole file back, so nothing was applied.";
     return null;
   }
@@ -223,25 +231,17 @@ export function reviewChanged({ left, ended }) {
       " from the reply. Accept or reject each one, or all of them. Nothing is saved until Save.";
     return;
   }
-  const made = madeForApply;
-  madeForApply = "";
-  if (ended === "accepted") fileNote.textContent = "Accepted. Not saved yet: press Save to write it to disk.";
-  if (ended === "rejected") {
-    fileNote.textContent = "Rejected. The file is as it was.";
-    if (made && made === state.openPath && !editorText() && !state.savedText) removeMade(made);
-  }
-  offerNext();
-}
-
-async function removeMade(path) {
-  try {
-    await state.source.remove(path);
-  } catch (error) {
+  if (ended === "closed") {
+    queue = [];
     return;
   }
-  if (state.openPath === path) closeFile();
-  await refreshList().catch(() => {});
-  fileNote.textContent = "Rejected. " + path + " was new, so it was removed again.";
+  if (ended === "accepted") fileNote.textContent = "Changes accepted in the editor. Press Save to write them to disk.";
+  if (ended === "rejected") {
+    if (state.proposedFile) closeFile();
+    fileNote.textContent = "Changes rejected.";
+  }
+  refreshFileButtons();
+  offerNext();
 }
 
 // Listeners and first steps, run by main.js once every part is loaded.

@@ -35,11 +35,18 @@ export function editorPrompt(folder, openPath) {
 
 // Project files a message names, by path or by file name ("utils.py", "src/api.js"), in the
 // order they are named: their contents are sent with it, so the model can change them too.
-export function namedFiles(text, files) {
+export function namedFiles(text, files, folderName = "") {
+  const basenames = new Map();
+  for (const file of files) {
+    const base = file.split("/").pop();
+    basenames.set(base, (basenames.get(base) || 0) + 1);
+  }
   const found = [];
   for (const file of files) {
     const base = file.split("/").pop();
-    const at = mentions(text, file) ? text.indexOf(file) : base.length > 2 && mentions(text, base) ? text.indexOf(base) : -1;
+    const direct = mentionAt(text, file);
+    const exact = direct >= 0 || !folderName ? direct : mentionAt(text, folderName + "/" + file);
+    const at = exact >= 0 ? exact : base.length > 2 && basenames.get(base) === 1 ? mentionAt(text, base) : -1;
     if (at >= 0) found.push({ file, at });
   }
   return found.sort((a, b) => a.at - b.at).map((item) => item.file);
@@ -104,39 +111,36 @@ export function resolvePath(named, files, folderName, root) {
   if (base && path.startsWith(base + "/")) path = path.slice(base.length + 1);
   path = path.replace(/^(\.\/)+/, "");
   if (folderName && path.startsWith(folderName + "/") && !files.includes(path)) path = path.slice(folderName.length + 1);
-  if (!path || path.startsWith("/") || path.startsWith("~") || path.split("/").includes("..")) {
-    const tail = files.filter((file) => path.endsWith("/" + file));
-    return tail.length === 1 ? { path: tail[0], exists: true } : null;
-  }
+  if (!path || path.startsWith("/") || path.startsWith("~") || /^[a-z]:/i.test(path) ||
+      path.split("/").some((part) => !part || part === "." || part === "..")) return null;
   if (files.includes(path)) return { path, exists: true };
   const lower = path.toLowerCase();
   const sameName = files.filter((file) => file.toLowerCase() === lower);
   if (sameName.length === 1) return { path: sameName[0], exists: true };
-  const under = files.filter((file) => file.endsWith("/" + path));
+  const under = path.includes("/") ? [] : files.filter((file) => file.endsWith("/" + path));
   if (under.length === 1) return { path: under[0], exists: true };
+  if (sameName.length > 1 || under.length > 1) return null;
   return { path, exists: false };
 }
 
 // The project files a question is about: the ones attached from the editor
 // (Cmd/Ctrl+K adds "folder/path", Cmd/Ctrl+L "folder/path lines 3–9") and any it names.
 export function askedFiles(question, files, folderName) {
-  const asked = new Set();
+  const asked = new Set(namedFiles(String(question?.text || ""), files, folderName));
   for (const file of question?.files || []) {
     let name = String(file.name || "").replace(/ lines? \d+(–\d+)?$/, "");
-    if (folderName && name.startsWith(folderName + "/")) name = name.slice(folderName.length + 1);
-    if (files.includes(name)) asked.add(name);
-  }
-  const text = String(question?.text || "");
-  for (const file of files) {
-    const base = file.split("/").pop();
-    if (base.length > 2 && text.includes(base) && mentions(text, base)) asked.add(file);
+    if (folderName && name.startsWith(folderName + "/")) {
+      name = name.slice(folderName.length + 1);
+      if (resolvePath(name, files, "", "")?.path === name) asked.add(name);
+    } else if (files.includes(name)) asked.add(name);
   }
   return asked;
 }
 
-function mentions(text, name) {
+function mentionAt(text, name) {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp("(^|[^\\w.-])" + escaped + "(?![\\w-])").test(text);
+  const match = new RegExp("(^|[^\\w./\\\\-])" + escaped + "(?![\\w/\\\\-]|\\.[\\w.-])").exec(text);
+  return match ? match.index + match[1].length : -1;
 }
 
 const WANTS_FILE = /\b(create|make|add|write|generate|scaffold|set up|new)\b[^.?!\n]*\b(files?|modules?|scripts?|components?|pages?|tests?|classes?)\b/i;
@@ -147,17 +151,19 @@ const WANTS_FILE = /\b(create|make|add|write|generate|scaffold|set up|new)\b[^.?
 // file only if the question asks for one (or names it), and a block with no name
 // into the open file only if the question was about that file and it is in its language.
 export function applyTarget(block, question, place) {
-  const { files = [], folderName = "", root = "", openPath = "" } = place;
+  const { files = [], folderName = "", root = "" } = place;
   if (block.quote || (!block.path && NOT_FILES.has(block.lang))) return "";
   const asked = askedFiles(question, files, folderName);
   const text = String(question?.text || "");
   if (block.path) {
     const found = resolvePath(block.path, files, folderName, root);
     if (!found) return "";
-    if (found.exists) return asked.size ? found.path : "";
-    return WANTS_FILE.test(text) || mentions(text, found.path.split("/").pop()) ? found.path : "";
+    if (asked.has(found.path)) return found.path;
+    if (found.exists) return "";
+    return WANTS_FILE.test(text) || mentionAt(text, found.path) >= 0 ? found.path : "";
   }
-  return openPath && asked.has(openPath) && fitsOpenFile(block.lang, openPath) ? openPath : "";
+  const matching = [...asked].filter((path) => fitsOpenFile(block.lang, path));
+  return matching.length === 1 ? matching[0] : "";
 }
 
 // "// ... existing code ...", "# ...", "<!-- ... -->", "/* rest of the code */".

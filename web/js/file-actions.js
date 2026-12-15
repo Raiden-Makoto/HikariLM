@@ -13,6 +13,34 @@ import {
 import { FILE_KEY } from "./sections.js";
 import { closeFile, renderFiles } from "./folder-view.js";
 
+function rememberOpenFile() {
+  localStorage.setItem(FILE_KEY, JSON.stringify({
+    kind: state.source.kind,
+    folder: state.source.kind === "helper" ? state.source.root : state.source.root.name,
+    path: state.openPath,
+  }));
+}
+
+export function showEditorFile({ path, version = "", text = "" }) {
+  state.openPath = path;
+  state.openVersion = version;
+  state.proposedFile = !version;
+  state.savedText = text;
+  editor.open(text, path);
+  showPreview(false);
+  conflictBox.hidden = true;
+  fileNote.textContent = "";
+  if (!state.proposedFile) rememberOpenFile();
+  for (const button of fileList.querySelectorAll("button")) {
+    if (button.title !== path) button.removeAttribute("aria-current");
+    else {
+      button.setAttribute("aria-current", "true");
+      for (let folder = button.closest("details"); folder; folder = folder.parentElement.closest("details")) folder.open = true;
+    }
+  }
+  refreshFileButtons();
+}
+
 export async function openFileAt(path, force = false) {
   if (!force) {
     if (path === state.openPath && !hasEdits()) return;
@@ -22,28 +50,9 @@ export async function openFileAt(path, force = false) {
   fileNote.textContent = "Opening…";
   conflictBox.hidden = true;
   try {
-    const [body, ed] = await Promise.all([state.source.read(path), loadEditor()]);
+    const [body] = await Promise.all([state.source.read(path), loadEditor()]);
     if (token !== state.openToken) return;
-    state.openPath = body.path;
-    state.openVersion = body.version;
-    state.savedText = body.text;
-    ed.open(body.text, state.openPath);
-    showPreview(false);
-    fileNote.textContent = "";
-    localStorage.setItem(FILE_KEY, JSON.stringify({
-      kind: state.source.kind,
-      folder: state.source.kind === "helper" ? state.source.root : state.source.root.name,
-      path: state.openPath,
-    }));
-    fileList.querySelectorAll("button").forEach((button) => {
-      if (button.title !== state.openPath) button.removeAttribute("aria-current");
-      else {
-        button.setAttribute("aria-current", "true");
-        for (let folder = button.closest("details"); folder; folder = folder.parentElement.closest("details")) {
-          folder.open = true;
-        }
-      }
-    });
+    showEditorFile(body);
   } catch (error) {
     if (token !== state.openToken) return;
     fileNote.textContent = plainError(error.message);
@@ -53,26 +62,41 @@ export async function openFileAt(path, force = false) {
 
 export async function saveOpenFile() {
   if (!hasEdits() || state.saving) return;
-  // Saving keeps every change from a reply that is still waiting to be decided.
-  if (editor?.changesLeft()) editor.acceptAll();
+  if (editor?.changesLeft()) {
+    fileNote.textContent = "Accept or reject the remaining changes before saving.";
+    return;
+  }
   state.saving = true;
   refreshFileButtons();
   const sent = editorText();
-  const path = state.openPath;
+  const { source, openPath: path, openToken, openVersion, proposedFile } = state;
   try {
-    const body = await state.source.write(path, sent, state.openVersion);
-    if (path === state.openPath) {
+    const body = proposedFile ? await source.create(path, sent) : await source.write(path, sent, openVersion);
+    if (source === state.source && openToken === state.openToken) {
       state.openVersion = body.version;
       state.savedText = sent;
-      fileNote.textContent = body.changed ? "Saved." : "Nothing to save.";
+      if (proposedFile) {
+        state.proposedFile = false;
+        rememberOpenFile();
+        await refreshList().catch(() => {});
+      }
+      fileNote.textContent = proposedFile || body.changed ? "Saved." : "Nothing to save.";
     }
   } catch (error) {
-    if (error.conflict) {
-      document.querySelector("#conflict-text").textContent = error.message;
-      conflictBox.hidden = false;
-      fileNote.textContent = "Not saved.";
-    } else {
-      fileNote.textContent = "Not saved: " + plainError(error.message);
+    if (source === state.source && openToken === state.openToken) {
+      if (proposedFile && error.createdVersion) {
+        state.openVersion = error.createdVersion;
+        state.proposedFile = false;
+        rememberOpenFile();
+        await refreshList().catch(() => {});
+      }
+      if (error.conflict) {
+        document.querySelector("#conflict-text").textContent = error.message;
+        conflictBox.hidden = false;
+        fileNote.textContent = "Not saved.";
+      } else {
+        fileNote.textContent = "Not saved: " + plainError(error.message);
+      }
     }
   }
   state.saving = false;
@@ -80,7 +104,9 @@ export async function saveOpenFile() {
 }
 
 export async function refreshList() {
-  const body = await state.source.list();
+  const source = state.source;
+  const body = await source.list();
+  if (source !== state.source) return;
   state.allFiles = body.files;
   state.allFolders = body.folders || [];
   state.filesCut = body.cut;
@@ -106,7 +132,7 @@ async function createNewFile() {
 }
 
 async function deleteOpenFile() {
-  if (!state.source || !state.openPath || state.saving) return;
+  if (!state.source || !state.openPath || state.saving || state.proposedFile) return;
   const path = state.openPath;
   const warning = hasEdits() ? "\n\nYour unsaved changes will be lost too." : "";
   if (!confirm("Delete " + path + " from disk?\n\nThis removes the real file and cannot be undone." + warning)) return;

@@ -1106,13 +1106,15 @@ class Handler(BaseHTTPRequestHandler):
                     payload.get("root"), payload.get("path"), payload.get("text"), payload.get("version")))
             elif method == "POST" and parts.path.endswith("/file"):
                 payload = self._body(MAX_BODY)
-                self._send_json(workspace.create(payload.get("root"), payload.get("path")), status=201)
+                self._send_json(workspace.create(payload.get("root"), payload.get("path"), payload.get("text", "")), status=201)
             elif method == "DELETE" and parts.path.endswith("/file"):
                 self._send_json(workspace.remove(query.get("root", [""])[0], query.get("path", [""])[0]))
             else:
                 self._send_json({"error": "not found"}, status=404)
         except workspace.Conflict as error:
             self._send_json({"error": str(error), "conflict": True}, status=409)
+        except workspace.MissingFile as error:
+            self._send_json({"error": str(error), "missing": True}, status=404)
         except ValueError as error:
             self._send_json({"error": str(error)}, status=400)
         return True

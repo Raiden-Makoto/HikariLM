@@ -197,29 +197,32 @@ export function createEditor(parent, { onChange, onSelection, onSave, onReview }
   const editable = new Compartment();
   const reviewing = new Compartment();
   let escapedFromTab = false;
-  // Set while code from a reply is shown as changes to accept or reject.
-  let inReview = false;
+  // Keep the pre-review document and undo history until the user decides.
+  let beforeReview = null;
   let view;
 
   const changesLeft = (state) => getChunks(state)?.chunks.length ?? 0;
-  const endReview = (how) => {
-    if (!inReview) return;
-    inReview = false;
-    view.dispatch({ effects: reviewing.reconfigure([]) });
-    onReview({ left: 0, ended: how });
+  const endReview = (text) => {
+    if (!beforeReview) return;
+    const before = beforeReview;
+    const original = before.doc.toString();
+    const { scrollTop, scrollLeft } = view.scrollDOM;
+    beforeReview = null;
+    view.setState(before);
+    if (text !== original) view.dispatch({ changes: smallestChange(original, text), userEvent: "input.apply" });
+    view.scrollDOM.scrollTop = scrollTop;
+    view.scrollDOM.scrollLeft = scrollLeft;
+    onReview({ left: 0, ended: text === original ? "rejected" : "accepted" });
   };
-  const acceptAll = () => endReview("accepted");
+  const acceptAll = () => endReview(view.state.doc.toString());
   const rejectAll = () => {
-    if (!inReview) return;
-    const original = getOriginalDoc(view.state).toString();
-    view.dispatch({ changes: smallestChange(view.state.doc.toString(), original), userEvent: "input.reject" });
-    endReview("rejected");
+    if (beforeReview) endReview(getOriginalDoc(view.state).toString());
   };
 
   const keys = Prec.highest(keymap.of([
     { key: "Mod-s", preventDefault: true, run: () => { onSave(); return true; } },
-    { key: "Mod-Enter", preventDefault: true, run: () => (inReview ? (acceptAll(), true) : false) },
-    { key: "Mod-Backspace", preventDefault: true, run: () => (inReview ? (rejectAll(), true) : false) },
+    { key: "Mod-Enter", preventDefault: true, run: () => (beforeReview ? (acceptAll(), true) : false) },
+    { key: "Mod-Backspace", preventDefault: true, run: () => (beforeReview ? (rejectAll(), true) : false) },
     // Esc, then Tab, moves focus on instead of indenting, so the keyboard is not trapped.
     // Esc that only closes the suggestions does not count.
     { key: "Escape", run: (view) => { if (!suggesting(view)) escapedFromTab = true; return false; } },
@@ -249,11 +252,15 @@ export function createEditor(parent, { onChange, onSelection, onSave, onReview }
       EditorView.updateListener.of((update) => {
         if (update.docChanged) onChange();
         if (update.docChanged || update.selectionSet) onSelection();
-        if (inReview && (update.docChanged || update.transactions.some((tr) => tr.effects.length))) {
-          // Every change accepted or rejected one by one, or undone: the review is over.
+        if (beforeReview && (update.docChanged || update.transactions.some((tr) => tr.effects.length))) {
           const left = changesLeft(update.state);
           if (left) onReview({ left, ended: "" });
-          else queueMicrotask(() => endReview("accepted"));
+          else {
+            const review = beforeReview;
+            queueMicrotask(() => {
+              if (beforeReview === review && !changesLeft(view.state)) acceptAll();
+            });
+          }
         }
       }),
     ],
@@ -261,8 +268,8 @@ export function createEditor(parent, { onChange, onSelection, onSave, onReview }
 
   view = new EditorView({ state: stateFor("", "", true), parent });
   const leaveReview = () => {
-    if (!inReview) return;
-    inReview = false;
+    if (!beforeReview) return;
+    beforeReview = null;
     onReview({ left: 0, ended: "closed" });
   };
 
@@ -279,45 +286,42 @@ export function createEditor(parent, { onChange, onSelection, onSave, onReview }
       leaveReview();
       view.setState(stateFor("", "", true));
     },
-    // Show new text as changes to the text now in the editor, each with Accept
-    // and Reject. Applying again before they are all decided adds to the same
-    // review, still compared with the text from before the first one.
+    // Show proposed text in the editor until each change is decided.
     review(text) {
-      if (!inReview) {
-        view.dispatch({
-          effects: reviewing.reconfigure(unifiedMergeView({
-            original: view.state.doc,
+      const current = view.state.doc.toString();
+      if (beforeReview || current === text) return 0;
+      beforeReview = view.state;
+      const changes = smallestChange(current, text);
+      view.dispatch({
+        changes,
+        selection: { anchor: changes.from },
+        effects: [
+          editable.reconfigure([EditorView.editable.of(true), EditorState.readOnly.of(true)]),
+          reviewing.reconfigure(unifiedMergeView({
+            original: beforeReview.doc,
             mergeControls: (type, action) => {
               const button = document.createElement("button");
               button.type = "button";
               button.name = type;
               button.textContent = type === "accept" ? "Accept" : "Reject";
               button.title = type === "accept" ? "Keep this change" : "Put back what was here";
-              button.onmousedown = action;
+              button.addEventListener("click", action);
               return button;
             },
-            highlightChanges: false,
+            highlightChanges: true,
             syntaxHighlightDeletions: true,
           })),
-        });
-      }
-      const changes = smallestChange(view.state.doc.toString(), text);
-      view.dispatch({ changes, selection: { anchor: changes.from }, userEvent: "input.apply" });
-      inReview = true;
+        ],
+      });
       const left = changesLeft(view.state);
-      if (!left) {
-        endReview("accepted");
-        return 0;
-      }
-      const first = getChunks(view.state).chunks[0];
-      view.dispatch({ effects: EditorView.scrollIntoView(first.fromB, { y: "center" }) });
-      onReview({ left, ended: "" });
+      if (left) view.dispatch({ effects: EditorView.scrollIntoView(getChunks(view.state).chunks[0].fromB, { y: "center" }) });
       return left;
     },
-    changesLeft: () => (inReview ? changesLeft(view.state) : 0),
+    changesLeft: () => (beforeReview ? changesLeft(view.state) : 0),
     acceptAll,
     rejectAll,
     getValue: () => view.state.doc.toString(),
+    getContext: () => (beforeReview ? getOriginalDoc(view.state) : view.state.doc).toString(),
     getSelection() {
       const { from, to } = view.state.selection.main;
       return { from, to };

@@ -70,7 +70,9 @@ function localEncode(text, codec, name) {
 
 function localFailure(error, name) {
   if (error instanceof Error && !error.name.endsWith("Error")) return error;
-  if (error.name === "NotFoundError" || error.name === "TypeMismatchError") return new Error(name + " is not in the folder any more.");
+  if (error.name === "NotFoundError" || error.name === "TypeMismatchError") {
+    return Object.assign(new Error(name + " is not in the folder any more."), { missing: error.name === "NotFoundError" });
+  }
   if (error.name === "NotAllowedError" || error.name === "SecurityError") return new Error("The browser no longer lets this page use that folder. Choose it again.");
   return error;
 }
@@ -91,6 +93,16 @@ export function localSource(root) {
     const file = await handle.getFile();
     if (file.size > MAX_FILE) throw new Error(file.name + " is " + Math.round(file.size / 1000) + " KB. Files over 500 KB are not opened.");
     return new Uint8Array(await file.arrayBuffer());
+  };
+  const writeBytes = async (handle, data) => {
+    const writer = await handle.createWritable();
+    try {
+      await writer.write(data);
+      await writer.close();
+    } catch (error) {
+      await writer.abort().catch(() => {});
+      throw error;
+    }
   };
   return {
     kind: "local",
@@ -148,8 +160,10 @@ export function localSource(root) {
         throw localFailure(error, path);
       }
     },
-    async create(path) {
+    async create(path, text = "") {
       try {
+        const data = new TextEncoder().encode(text);
+        if (data.length > MAX_FILE) throw new Error("The file would be over 500 KB, so it was not saved.");
         const parts = path.split("/");
         if (!path || path.startsWith("/") || parts.some((part) => !part || part === "." || part === ".." || part.startsWith("."))) {
           throw new Error("Use a name like notes.md or src/main.py, with no leading slash or dots.");
@@ -163,8 +177,21 @@ export function localSource(root) {
           throw error;
         });
         if (exists) throw new Error(name + " already exists in that folder.");
-        await directory.getFileHandle(name, { create: true });
-        return { path };
+        const handle = await directory.getFileHandle(name, { create: true });
+        if (data.length) {
+          if ((await handle.getFile()).size) throw new Error(name + " already exists in that folder.");
+          try {
+            await writeBytes(handle, data);
+          } catch (error) {
+            // The browser may leave the empty file behind after a failed write.
+            // Keep its version so a retry can save it with the usual conflict check.
+            const failure = localFailure(error, path);
+            const file = await handle.getFile().catch(() => null);
+            if (file?.size === 0) failure.createdVersion = await sha1(new Uint8Array());
+            throw failure;
+          }
+        }
+        return { path, version: await sha1(data) };
       } catch (error) {
         throw localFailure(error, path);
       }
@@ -201,14 +228,7 @@ export function localSource(root) {
         if (data.length === bytes.length && data.every((value, index) => value === bytes[index])) {
           return { version, changed: false };
         }
-        const writer = await handle.createWritable();
-        try {
-          await writer.write(data);
-          await writer.close();
-        } catch (error) {
-          try { await writer.abort(); } catch (ignored) { /* already closed */ }
-          throw error;
-        }
+        await writeBytes(handle, data);
         return { version: await sha1(data), changed: true };
       } catch (error) {
         throw localFailure(error, path);

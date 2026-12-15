@@ -58,7 +58,12 @@ def clean_files(files) -> list[dict]:
     for item in files:
         if not isinstance(item, dict) or not isinstance(item.get("name"), str):
             continue
-        if isinstance(item.get("text"), str):
+        if item.get("kind") == "project":
+            entry = {"name": item["name"], "kind": "project"}
+            if isinstance(item.get("text"), str):
+                entry["text"] = item["text"]
+            kept.append(entry)
+        elif isinstance(item.get("text"), str):
             kept.append({"name": item["name"], "text": item["text"]})
         elif item.get("kind") == "image":
             # Only the name and the picture's hash are kept, never the picture itself. The
@@ -107,6 +112,8 @@ def clean_messages(messages) -> list[dict]:
         if role not in ("user", "assistant") or not isinstance(content, str):
             raise ValueError("each message needs a role and content")
         entry = {"role": role, "content": content}
+        if role == "assistant" and message.get("incomplete") is True:
+            entry["incomplete"] = True
         thinking = message.get("thinking")
         if isinstance(thinking, str) and thinking:
             entry["thinking"] = thinking

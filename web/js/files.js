@@ -77,6 +77,7 @@ export async function filesApi(url, options) {
   if (!response.ok) {
     const error = new Error(body.error || "The helper could not do that.");
     error.conflict = Boolean(body.conflict);
+    error.missing = Boolean(body.missing);
     throw error;
   }
   return body;
@@ -95,10 +96,10 @@ export function helperSource(root) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ root, path, text, version }),
     }),
-    create: (path) => filesApi("/api/workspace/file", {
+    create: (path, text) => filesApi("/api/workspace/file", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ root, path }),
+      body: JSON.stringify({ root, path, text }),
     }),
     remove: (path) => filesApi(file(path), { method: "DELETE" }),
   };
@@ -111,11 +112,12 @@ export function discardOk() {
 export function refreshFileButtons() {
   const open = Boolean(state.openPath);
   fileTitle.textContent = open ? state.openPath + (hasEdits() ? " ●" : "") : "No file open";
-  saveFile.disabled = !open || state.saving || !hasEdits();
+  saveFile.disabled = !open || state.saving || Boolean(editor?.changesLeft()) || !hasEdits();
   diskNote.hidden = !open;
+  diskNote.textContent = state.proposedFile ? "This file will be created when you save." : "Changes are written to disk when you save.";
   previewButton.hidden = !isMarkdown(state.openPath);
   newFile.disabled = !state.source || state.saving;
-  deleteFile.disabled = !open || state.saving;
+  deleteFile.disabled = !open || state.saving || state.proposedFile;
   if (applyPath !== state.openPath) {
     applyPath = state.openPath;
     syncApplyButtons();

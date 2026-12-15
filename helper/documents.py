@@ -102,11 +102,12 @@ def gather(messages: list[dict]) -> list[dict]:
     for index, message in enumerate(messages):
         for file in message.get("files") or []:
             text = file["text"]
-            key = _hash(text)
+            digest = _hash(text)
+            key = (file["name"], digest)
             if not text.strip() or key in seen:
                 continue
             seen.add(key)
-            docs.append({"name": file["name"], "text": text, "hash": key, "message": index})
+            docs.append({"name": file["name"], "text": text, "hash": digest, "message": index})
     return docs
 
 

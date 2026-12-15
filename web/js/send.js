@@ -2,7 +2,7 @@
 import { state } from "./state.js";
 import { messageBox, modelSelect, plainError, scrollLog, showEmpty, status } from "./core.js";
 import { MAX_FILE, MAX_FILES_TOTAL, renderChips } from "./attachments.js";
-import { editorText } from "./files.js";
+import { editor } from "./files.js";
 import { notify } from "./text-files.js";
 import { finishMarkdown, showThought, streamMarkdown } from "./markdown.js";
 import { addListenButton, readWhenDone } from "./listen.js";
@@ -75,30 +75,29 @@ async function findNotes(text, signal) {
 
 // In the code editor the open file goes with every message, as it is in the editor, the way
 // Cursor sends the current file, and so does every project file the message names: a model
-// cannot say where a change goes in a file it never saw, nor change several at once. A file
-// is left out when the chat already has the same contents of it, or it is too big.
+// cannot say where a change goes in a file it never saw, nor change several at once.
 const NAMED_FILES = 8;
 let gathering = false;
 
-async function withProjectFiles(files, content) {
-  if (!state.source) return;
-  const paths = [...new Set([state.openPath, ...namedFiles(content, state.allFiles || []).slice(0, NAMED_FILES)])].filter(Boolean);
+async function withProjectFiles(files, content, project) {
+  const { source, folderName, openPath, openText, listed } = project;
+  if (!source) return;
+  const paths = [...new Set([openPath, ...namedFiles(content, listed, folderName).slice(0, NAMED_FILES)])].filter(Boolean);
   for (const path of paths) {
-    const name = state.folderName + "/" + path;
+    const name = folderName + "/" + path;
     if (files.some((file) => file.name === name || file.name.startsWith(name + " line"))) continue;
     let text = "";
-    if (path === state.openPath) text = editorText();
+    if (path === openPath) text = openText;
     else {
       try {
-        text = (await state.source.read(path)).text;
+        text = (await source.read(path)).text;
       } catch (error) {
         continue;
       }
     }
-    if (!text.trim() || text.length > MAX_FILE) continue;
-    const sent = state.messages.some((message) => (message.files || []).some((file) => file.name === name && file.text === text));
+    if (text.length > MAX_FILE) continue;
     const used = files.reduce((sum, file) => sum + (file.text || "").length, 0);
-    if (!sent && used + text.length <= MAX_FILES_TOTAL) files.push({ name, text });
+    if (used + text.length <= MAX_FILES_TOTAL) files.push({ name, text, kind: "project" });
   }
 }
 
@@ -129,20 +128,25 @@ async function send() {
   askNotifyPermission();
   if (!state.chatId) state.chatId = (inCodeView() ? "editor-" : "") + crypto.randomUUID();
   const thisChat = state.chatId;
+  const project = inCodeView() ? {
+    source: state.source, folderName: state.folderName, openPath: state.openPath,
+    openText: editor?.getContext() || "", listed: state.allFiles,
+  } : null;
   let outcome = "";
   let failure = "";
   const files = state.attached;
   state.attached = [];
   renderChips();
-  if (inCodeView()) {
+  if (project) {
     // Reading the files takes a moment; a second Enter meanwhile must not send it again.
     gathering = true;
     try {
-      await withProjectFiles(files, content);
+      await withProjectFiles(files, content, project);
     } finally {
       gathering = false;
     }
   }
+  if (thisChat !== state.chatId) return;
   const asked = { role: "user", content, files: files.length ? files : undefined };
   state.messages.push(asked);
   const sent = addTurn("user", content, "", files, asked);
@@ -156,6 +160,7 @@ async function send() {
   state.activeRequest = new AbortController();
   let saved = false;
   let answer = "";
+  let replyFinished = false;
   let thought = "";
   let usage;
   let thinkStart = 0;
@@ -209,8 +214,17 @@ async function send() {
       status.textContent = "Streaming from " + modelLabel(model) + "…";
     }
     // In the code editor the model is told how to write code for a file, so Apply knows where it goes.
-    const system = inCodeView() ? [{ role: "system", content: editorPrompt(state.folderName, state.openPath) }] : [];
-    const rules = await rulesRequest(inCodeView());
+    const system = project ? [{ role: "system", content: editorPrompt(project.folderName, project.openPath) }] : [];
+    const rules = await rulesRequest(Boolean(project));
+    const latest = new Map();
+    if (project?.source) {
+      const prefix = project.folderName + "/";
+      state.messages.forEach((message, index) => {
+        for (const file of message.files || []) {
+          if (typeof file.text === "string" && file.name.startsWith(prefix)) latest.set(file.name, index);
+        }
+      });
+    }
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -229,7 +243,8 @@ async function send() {
               : (index === state.messages.length - 1 ? notesPrefix : "") + message.content,
           };
           // The helper fits file text into the context: whole, as notes, or the closest passages.
-          const texts = (message.files || []).filter((file) => typeof file.text === "string");
+          const texts = (message.files || []).filter((file) => typeof file.text === "string" &&
+            (!latest.has(file.name) || latest.get(file.name) === index));
           if (texts.length && !message.picture) out.files = texts.map((file) => ({ name: file.name, text: file.text }));
           const pictures = (message.files || []).filter((file) => file.image).map((file) => file.image);
           if (pictures.length && index === state.messages.length - 1) out.images = pictures;
@@ -329,7 +344,10 @@ async function send() {
           drawThought();
           continue;
         }
-        if (event.done) usage = { prompt_eval_count: event.prompt_eval_count || 0, eval_count: event.eval_count || 0 };
+        if (event.done) {
+          replyFinished = event.done_reason !== "length";
+          usage = { prompt_eval_count: event.prompt_eval_count || 0, eval_count: event.eval_count || 0 };
+        }
         const reasoning = event.message?.thinking || "";
         const piece = event.message?.content || "";
         if (reasoning) {
@@ -382,9 +400,11 @@ async function send() {
     if (answer) finishMarkdown(reply.answer, answer);
     if (thought) drawThought();
     if (answer || thought) {
-      if (answer) updateApply(reply.answer, { text: content, files });
+      const incomplete = !replyFinished || outcome !== "done";
+      if (answer && !incomplete) updateApply(reply.answer, { text: content, files });
       const message = {
         role: "assistant", content: answer, thinking: thought || undefined, model, usage,
+        incomplete: incomplete || undefined,
         thoughtSeconds: thought ? Math.round(thinkSeconds()) : undefined, thinkingCut: thinkingCut || undefined,
         tools: calls.length ? calls : undefined,
       };
