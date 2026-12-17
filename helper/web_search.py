@@ -3,22 +3,28 @@ import json
 import os
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
+
+from helper import search_server
 
 
 def search(query: str) -> str:
     base = os.environ.get("HIKARILM_SEARXNG_URL", "").strip().rstrip("/")
-    if not base:
-        raise ValueError("Set HIKARILM_SEARXNG_URL to a SearXNG instance and restart HikariLM.")
-    endpoint = urlsplit(base)
-    if (endpoint.scheme not in ("http", "https") or not endpoint.hostname
-            or endpoint.username is not None or endpoint.query or endpoint.fragment):
-        raise ValueError("HIKARILM_SEARXNG_URL must be an HTTP or HTTPS base URL.")
-
     params = urlencode({"q": query, "format": "json", "categories": "general"})
-    request = Request(f"{base}/search?{params}", headers={"Accept": "application/json"})
+    headers = {"Accept": "application/json"}
+    if base:
+        endpoint = urlsplit(base)
+        if (endpoint.scheme not in ("http", "https") or not endpoint.hostname
+                or endpoint.username is not None or endpoint.query or endpoint.fragment):
+            raise ValueError("HIKARILM_SEARXNG_URL must be an HTTP or HTTPS base URL.")
+        request = Request(f"{base}/search?{params}", headers=headers)
+        send = urlopen
+    else:
+        request = Request(f"{search_server.url()}/search", data=params.encode("ascii"), headers=headers)
+        send = build_opener(ProxyHandler({})).open
+
     try:
-        with urlopen(request, timeout=10) as response:
+        with send(request, timeout=10) as response:
             payload = json.loads(response.read(500_000))
     except HTTPError as error:
         if error.code == 403:

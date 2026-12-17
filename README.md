@@ -61,20 +61,9 @@ Download a supported MLX model and reload the page. For example:
 
 ## Web search
 
-Set `HIKARILM_SEARXNG_URL` to the base URL of a [SearXNG instance](https://docs.searxng.org/admin/installation.html) with JSON results enabled, then restart HikariLM and enable web search in Settings. For a self-hosted instance that uses Google and Brave, add these settings to its `settings.yml`.
+Turn on **Let models search the web** in Settings. On the first search, HikariLM installs [SearXNG](https://docs.searxng.org/) in `~/.hikarilm/searxng` and starts it on your Mac. Search queries go to Google, Brave, and Mwmbl. Setup and search require an internet connection. No API key is needed.
 
-```yaml
-use_default_settings:
-  engines:
-    keep_only: [google, brave]
-search:
-  formats: [html, json]
-engines:
-  - name: google
-    disabled: false
-  - name: brave
-    disabled: false
-```
+To use an existing SearXNG server, set `HIKARILM_SEARXNG_URL` to its base URL before starting HikariLM. Enable [JSON results](https://docs.searxng.org/dev/search_api.html) on that server.
 
 ## Keyboard shortcuts
 

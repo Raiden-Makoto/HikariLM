@@ -17,7 +17,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from helper import (__version__, budget, context, daemon, descriptions, documents, engine, flux, imagegen, lora,
-                    joycaption, names, notes, rewrite, rules, store, thinking, tools, update, voice, welcome, workspace)
+                    joycaption, names, notes, rewrite, rules, search_server, store, thinking, tools, update, voice,
+                    welcome, workspace)
 from helper.models import (EMBED_NAME, KEEP_ALIVE, KEEPER, ModelError, complete, embed, open_chat, running, show,
                            tags, unload)
 from helper.router import ModelRouter, Work
@@ -1302,5 +1303,6 @@ def main() -> None:
         print("\nstopping", flush=True)
     finally:
         stopping.set()
+        search_server.stop()
         engine.unload()
         server.server_close()
