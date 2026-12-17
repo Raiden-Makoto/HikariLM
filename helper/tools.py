@@ -163,12 +163,15 @@ def as_messages(written: str, call: dict, answer: dict, number: int) -> list[dic
 # ```tool_call block of JSON. A ```python block is the model showing code, not a call.
 WRAPPED = {"```tool_call": ("```",), "```xml": ("```",), "<tools>": ("</tools>",), "<function-call>": ("</function-call>",),
            "<function_call>": ("</function_call>",), "<function ": ("/>", "</function>")}
-STARTS = ("<tool_call>", "[TOOL_CALLS]", "<｜tool▁calls▁begin｜>", "<｜tool▁call▁begin｜>", "```tool_code",
+GEMMA_CALL = "<|tool_call>"
+GEMMA_CALL_END = "<tool_call|>"
+STARTS = ("<tool_call>", GEMMA_CALL, "[TOOL_CALLS]", "<｜tool▁calls▁begin｜>", "<｜tool▁call▁begin｜>", "```tool_code",
           "to=functions.", "```json", *WRAPPED)
 LOOSE_STARTS = ("```json", "")
 _XML_NAME = re.compile(r"""<name>\s*([\w.]+)\s*</name>|\bname\s*=\s*["']([\w.]+)["']""")
 _XML_ARGUMENTS = re.compile(r"""\barguments\s*=\s*(?:'([^']*)'|"((?:[^"\\]|\\.)*)")""")
 _XML_CODE = re.compile(r"<(code|expression)>(.*?)</\1>", re.S)
+_GEMMA_ARG = re.compile(r'\s*(\w+)\s*:\s*(?:<\|"\|>(.*?)<\|"\|>|(-?\d+))\s*(,|$)', re.S)
 
 
 def _json_after(text: str, opener: str = "{["):
@@ -289,10 +292,31 @@ def _parse_wrapped(start: str, rest: str):
     return NOT_A_CALL if call is None or "error" in call else call
 
 
+def _gemma_call(rest: str):
+    end = rest.find(GEMMA_CALL_END)
+    if end < 0:
+        return None
+    body = re.fullmatch(r"\s*call:([\w.]+)\s*\{(.*)\}\s*", rest[:end], re.S)
+    if not body:
+        return NOT_A_CALL
+    name, parameters = body.groups()
+    args = {}
+    while parameters.strip():
+        field = _GEMMA_ARG.match(parameters)
+        if not field:
+            return NOT_A_CALL
+        key, string, integer, _ = field.groups()
+        args[key] = string if string is not None else integer
+        parameters = parameters[field.end():]
+    return _call_from({"name": name, "arguments": args})
+
+
 def _parse(start: str, rest: str) -> dict | None:
     """The call written after `start`, or None while it is not complete."""
     if start in WRAPPED:
         return _parse_wrapped(start, rest)
+    if start == GEMMA_CALL:
+        return _gemma_call(rest)
     if start == "```tool_code":
         if "```" not in rest:
             return None

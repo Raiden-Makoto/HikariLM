@@ -19,6 +19,8 @@ import re
 DEFAULTS = {"enabled": True, "budget": 2048}
 LOWEST, HIGHEST = 128, 32768
 OPEN, CLOSE = "<think>", "</think>"
+GEMMA_OPEN, GEMMA_CLOSE = "<|channel>thought\n", "<channel|>"
+TAGS = {OPEN: CLOSE, GEMMA_OPEN: GEMMA_CLOSE}
 
 
 def clean(raw) -> dict:
@@ -84,14 +86,14 @@ def without_thinking(text: str) -> str:
     return (answer + rest).strip()
 
 
-def _half_tag(text: str) -> int:
-    """How many characters at the end of text could be the start of a </think>."""
-    return next((n for n in range(min(len(CLOSE) - 1, len(text)), 0, -1) if CLOSE.startswith(text[-n:])), 0)
+def _half_tag(text: str, tag: str = CLOSE) -> int:
+    """How many trailing characters could be the start of the closing tag."""
+    return next((n for n in range(min(len(tag) - 1, len(text)), 0, -1) if tag.startswith(text[-n:])), 0)
 
 
 class InlineThink:
-    """Splits <think>...</think> out of streamed answer text. Tags may arrive cut across
-    pieces, so a possible half tag is held back until the next piece.
+    """Splits thinking tags out of streamed answer text, including Gemma's thought channel.
+    Tags may arrive cut across pieces, so a possible half tag is held back.
 
     Some templates open the <think> themselves, so the model's text starts inside its
     reasoning and only a </think> shows where it ends; a model can also close its
@@ -103,6 +105,7 @@ class InlineThink:
     def __init__(self) -> None:
         self.state = "start"
         self.buffer = ""
+        self.close_tag = CLOSE
         self.shown = ""          # answer handed out since the last </think>
         self.taken_back = ""
         self.closed = False      # a </think> went by, so the answer's leading blank lines go
@@ -114,24 +117,26 @@ class InlineThink:
         while True:
             if self.state == "start":
                 lead = self.buffer.lstrip()
-                if not lead or (OPEN.startswith(lead) and lead != OPEN):
+                if not lead or any(tag.startswith(lead) and lead != tag for tag in TAGS):
                     break
-                if lead.startswith(OPEN):
-                    self.state, self.buffer = "thinking", lead[len(OPEN):]
+                opening = next((tag for tag in TAGS if lead.startswith(tag)), None)
+                if opening:
+                    self.close_tag = TAGS[opening]
+                    self.state, self.buffer = "thinking", lead[len(opening):]
                 else:
                     self.state = "answer"
                     if self.closed:
                         self.buffer = lead
             if self.state == "thinking":
-                end = self.buffer.find(CLOSE)
+                end = self.buffer.find(self.close_tag)
                 if end < 0:
-                    keep = _half_tag(self.buffer)
+                    keep = _half_tag(self.buffer, self.close_tag)
                     thought += self.buffer[:len(self.buffer) - keep]
                     self.buffer = self.buffer[len(self.buffer) - keep:]
                     break
                 thought += self.buffer[:end]
                 self.closed = True
-                self.state, self.buffer = "start", self.buffer[end + len(CLOSE):]
+                self.state, self.buffer = "start", self.buffer[end + len(self.close_tag):]
                 continue
             closes = self.buffer.find(CLOSE)
             if closes >= 0:

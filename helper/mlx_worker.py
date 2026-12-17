@@ -30,6 +30,7 @@ import re
 import sys
 import tempfile
 import threading
+from importlib.metadata import version
 from pathlib import Path
 import time
 
@@ -508,16 +509,45 @@ class OptiQModel(TextModel):
                "prompt_tps": tokens / prefill if prefill else 0, "tps": last.get("decode_tps", 0)}
 
 
+def _load_vision(path: str):
+    from mlx_vlm import load
+
+    if version("mlx-vlm") != "0.6.4":
+        return load(path)
+    config = json.loads((Path(path) / "config.json").read_text(encoding="utf-8"))
+    if config.get("model_type") != "qwen3_5":
+        return load(path)
+
+    from mlx_vlm.models.qwen3_5 import Model
+
+    sanitize = Model.sanitize
+    norm_suffixes = (".input_layernorm.weight", ".post_attention_layernorm.weight",
+                     ".model.norm.weight", ".q_norm.weight", ".k_norm.weight")
+
+    def sanitize_converted(model, weights):
+        # Backport mlx-vlm#1528. MLX-format Qwen norms already had the +1 shift at conversion.
+        converted = {key: value for key, value in weights.items()
+                     if key.startswith("language_model.") and key.endswith(norm_suffixes)}
+        return {**sanitize(model, {key: value for key, value in weights.items() if key not in converted}),
+                **converted}
+
+    Model.sanitize = sanitize_converted
+    try:
+        return load(path)
+    finally:
+        Model.sanitize = sanitize
+
+
 class VisionModel:
     """mlx-vlm, for models that read pictures. Pictures come as base64, as the page sends them."""
 
     def __init__(self, path: str) -> None:
         import mlx.core as mx
-        from mlx_vlm import load, stream_generate
+        from mlx_vlm import stream_generate
         from mlx_vlm.prompt_utils import apply_chat_template
 
         self.mx, self.stream_generate, self.template = mx, stream_generate, apply_chat_template
-        self.model, self.processor = load(path)
+        self.model, self.processor = _load_vision(path)
         tokenizer = getattr(self.processor, "tokenizer", self.processor)
         # mlx-vlm has prompt formats of its own for some models, so no template is not an error here.
         fill_template(self.processor, path, required=False)

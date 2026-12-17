@@ -1200,7 +1200,8 @@ class Handler(BaseHTTPRequestHandler):
             content = message.get("content")
             if role not in ("system", "user", "assistant") or not isinstance(content, str):
                 raise ValueError("each message needs a role and content")
-            if role == "assistant" and (thinking.OPEN in content or thinking.CLOSE in content):
+            if role == "assistant" and (thinking.OPEN in content or thinking.CLOSE in content
+                                        or thinking.GEMMA_OPEN in content):
                 content = thinking.without_thinking(content)
             entry = {"role": role, "content": content}
             images = message.get("images")
