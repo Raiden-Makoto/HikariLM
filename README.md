@@ -54,9 +54,27 @@ Download a supported MLX model and reload the page. For example:
 
 - **Chat and files.** Attach images, text, code, PDFs, Word files, and Excel files. HikariLM summarizes long chats and can search earlier chats for relevant context.
 - **Code editor.** Browse nested project folders, search up to 200 files and folders, and send the open file, named files, or selected lines to chat. Apply shows an inline diff. Accept or reject changes individually or all at once, then save. Add standing instructions in Settings or project instructions in `HIKARILM.md`, `AGENTS.md`, `CLAUDE.md`, or `.cursorrules`.
+- **Tools.** Enable web search in Settings to let models look up public information through [SearXNG](#web-search). In the code editor, models can search and read the open workspace and propose edits for inline review.
 - **Pictures.** Generate images from prompts and up to four references. Use *Rewrite* to refine a prompt or send a follow-up to edit the last picture.
 - **Voice.** Use the microphone by *Attach* to dictate a message or select *Listen* under a reply to hear it.
 - **Python.** Supported chat models can run Python in a local sandbox for calculations and plots. Select *Ran Python* to see the code and output.
+
+## Web search
+
+Set `HIKARILM_SEARXNG_URL` to the base URL of a [SearXNG instance](https://docs.searxng.org/admin/installation.html) with JSON results enabled, then restart HikariLM and enable web search in Settings. For a self-hosted instance that uses Google and Brave, add these settings to its `settings.yml`.
+
+```yaml
+use_default_settings:
+  engines:
+    keep_only: [google, brave]
+search:
+  formats: [html, json]
+engines:
+  - name: google
+    disabled: false
+  - name: brave
+    disabled: false
+```
 
 ## Keyboard shortcuts
 

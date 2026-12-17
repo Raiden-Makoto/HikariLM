@@ -104,6 +104,26 @@ export function showToolCall(container, call, replacing) {
     full.textContent = call.expression + "\n= " + (call.error ? "Error: " + call.error : call.result);
     box.append(line, full);
   } else {
+    const labels = { web_search: "Web search", workspace_search: "Search workspace",
+      workspace_read: "Read workspace file", workspace_edit: "Propose workspace edit" };
+    const label = labels[call.name];
+    if (label) {
+      line.textContent = label + (call.running ? "…" : "");
+      box.append(line);
+      if (!call.running) box.append(...part(call.error ? "Error" : "Output", call.error || call.output));
+      if (call.review) {
+        box.open = true;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "choice";
+        button.textContent = "Review edit";
+        button.addEventListener("click", call.review);
+        box.append(button);
+      }
+      if (replacing) replacing.replaceWith(box);
+      else container.append(box);
+      return box;
+    }
     const plots = (call.pictures || []).length;
     line.textContent = call.running ? "Running Python…"
       : "Ran Python" + (plots ? " · " + plots + (plots === 1 ? " plot" : " plots") : "") + (call.error ? " · " + short(call.error) : "");

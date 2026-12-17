@@ -161,6 +161,8 @@ def clean_tool_calls(calls) -> list[dict]:
         if isinstance(call.get("code"), str):
             entry = {"code": call["code"][:20_000],
                      "output": call["output"][:30_000] if isinstance(call.get("output"), str) else ""}
+            if isinstance(call.get("name"), str):
+                entry["name"] = call["name"][:80]
             if isinstance(call.get("error"), str):
                 entry["error"] = call["error"][:500]
             pictures = [p for p in call.get("pictures") or [] if isinstance(p, str) and len(p) <= PLOT_CHARS

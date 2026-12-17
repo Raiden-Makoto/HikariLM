@@ -330,6 +330,13 @@
         </label>
         <p class="note">Chat models can write Python and run it instead of working out math by hand, the way ChatGPT runs code. It has numpy, sympy, pandas, scipy and matplotlib, and plots show as pictures. Each run shows in the answer as “Ran Python”, which opens to the code and what it printed. It runs in macOS’s sandbox: no internet, no other programs, and none of your files; it stops after 30 seconds or 1.25 GB of memory. Not every model calls it; one that does not just answers as before. Coding models never get it, so they stick to writing code, and neither do DeepSeek R1 and BitNet models, which did not use the tool well.</p>
       </div>
+      <div class="setting">
+        <label class="switch-row">
+          <span class="setting-label">Let models search the web</span>
+          <input class="switch" id="web-search-toggle" type="checkbox" role="switch">
+        </label>
+        <p class="note">Set <code>HIKARILM_SEARXNG_URL</code> before starting HikariLM. Search queries are sent to that SearXNG instance.</p>
+      </div>
       <div class="setting" id="listen-setting">
         <span class="setting-label">Speech to text</span>
         <label class="field-row">

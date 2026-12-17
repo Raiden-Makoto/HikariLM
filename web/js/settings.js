@@ -55,6 +55,7 @@ async function showContextSetting() {
   document.querySelector("#think-toggle").checked = serverSettings.thinking.enabled;
   document.querySelector("#think-limit").value = serverSettings.thinking.budget ?? "";
   document.querySelector("#python-toggle").checked = serverSettings.tools.python;
+  document.querySelector("#web-search-toggle").checked = Boolean(serverSettings.tools.web_search);
   document.querySelector("#kv-bits").value = String(serverSettings.kv_cache.bits);
   showKvWarning();
   showPictureSetting();
@@ -180,7 +181,8 @@ async function saveContextSetting() {
       budget: numberOrNull(document.querySelector("#think-limit")),
     },
     kv_cache: { bits: Number(document.querySelector("#kv-bits").value) },
-    tools: { python: document.querySelector("#python-toggle").checked },
+    tools: { python: document.querySelector("#python-toggle").checked,
+      web_search: document.querySelector("#web-search-toggle").checked },
   };
   showKvWarning();
   const note = document.querySelector("#compact-note");

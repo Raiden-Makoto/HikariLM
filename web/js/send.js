@@ -3,6 +3,7 @@ import { state } from "./state.js";
 import { messageBox, modelSelect, plainError, scrollLog, showEmpty, status } from "./core.js";
 import { MAX_FILE, MAX_FILES_TOTAL, renderChips } from "./attachments.js";
 import { editor } from "./files.js";
+import { workspaceTool } from "./workspace-tools.js";
 import { notify } from "./text-files.js";
 import { finishMarkdown, showThought, streamMarkdown } from "./markdown.js";
 import { addListenButton, readWhenDone } from "./listen.js";
@@ -169,6 +170,7 @@ async function send() {
   let thinkingCut = false;
   const calls = [];
   let running = null;
+  let proposal;
   const thinkSeconds = () => (thinkStart ? ((thinkEnd || Date.now()) - thinkStart) / 1000 : null);
   const drawThought = () => showThought(reply.thought, thought,
     { seconds: thinkSeconds(), live: Boolean(thinkStart && !thinkEnd), cut: thinkingCut });
@@ -230,6 +232,8 @@ async function send() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model,
+        editor: Boolean(project),
+        editor_workspace: Boolean(project?.source),
         // The helper puts your rules (and the folder's) first in the system message.
         rules,
         // What the documents are searched with, without the earlier notes in front.
@@ -322,19 +326,24 @@ async function send() {
           drawThought();
           continue;
         }
+        if (event.hikarilm === "workspace_tool") {
+          proposal = await workspaceTool(project, event, state.activeRequest.signal);
+          continue;
+        }
         if (event.hikarilm === "tool_start") {
-          running = showToolCall(reply.calls, { code: event.code || "", running: true });
-          status.textContent = "Running Python…";
+          proposal = undefined;
+          running = showToolCall(reply.calls, { name: event.name, code: event.code || "", running: true });
+          status.textContent = "Waiting for " + (event.name || "Python") + "…";
           scrollLog();
           continue;
         }
         if (event.hikarilm === "tool") {
-          const call = { code: event.code || "", output: event.output || "", ...(event.tool_error ? { error: event.tool_error } : {}),
+          const call = { name: event.name, review: proposal, code: event.code || "", output: event.output || "", ...(event.tool_error ? { error: event.tool_error } : {}),
             ...(event.pictures?.length ? { pictures: event.pictures } : {}) };
           calls.push(call);
           showToolCall(reply.calls, call, running);
           running = null;
-          status.textContent = "Ran Python. Streaming from " + modelLabel(model) + "…";
+          status.textContent = "Streaming from " + modelLabel(model) + "…";
           scrollLog();
           continue;
         }

@@ -6,9 +6,11 @@ import functools
 import json
 import os
 import re
+import secrets
 import signal
 import threading
 import traceback
+from concurrent.futures import Future
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -45,6 +47,8 @@ IMAGES = "/api/images"
 
 router = ModelRouter(unload)
 work = Work()
+workspace_calls = {}
+workspace_calls_lock = threading.Lock()
 indexer = notes.Indexer(embed)
 STARTED_WITH = code_stamp()
 
@@ -326,6 +330,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self._same_origin() or self._workspace("POST"):
             return
+        if self.path == "/api/workspace-tool-result":
+            self._workspace_tool_result()
+            return
         if self.path == "/api/generate":
             self._generate()
             return
@@ -365,6 +372,37 @@ class Handler(BaseHTTPRequestHandler):
                     self._chat()
         finally:
             work.end_chat()
+
+    def _workspace_tool_result(self) -> None:
+        try:
+            payload = self._body(150_000)
+            ticket, output, error = payload.get("ticket"), payload.get("output"), payload.get("error", "")
+            if not all(isinstance(value, str) for value in (ticket, output, error)):
+                raise ValueError("Invalid workspace tool result.")
+        except ValueError as error:
+            self._send_json({"error": str(error)}, status=400)
+            return
+        with workspace_calls_lock:
+            waiting = workspace_calls.pop(ticket, None)
+            if waiting is not None:
+                waiting.set_result({"output": output[:10_000], **({"error": error[:500]} if error else {})})
+        self._send_json({"received": waiting is not None}, status=200 if waiting is not None else 404)
+
+    def _workspace_tool(self, call: dict) -> dict:
+        ticket = secrets.token_urlsafe(24)
+        waiting = Future()
+        with workspace_calls_lock:
+            workspace_calls[ticket] = waiting
+        try:
+            if self._stream_line({"hikarilm": "workspace_tool", "ticket": ticket, **call}):
+                try:
+                    return waiting.result(timeout=20)
+                except TimeoutError:
+                    pass
+            return {"output": "", "error": "The editor did not respond to the workspace tool."}
+        finally:
+            with workspace_calls_lock:
+                workspace_calls.pop(ticket, None)
 
     def _refuse_picture_model(self, model: str) -> bool:
         """Picture models make pictures and never answer messages. True if refused."""
@@ -406,8 +444,9 @@ class Handler(BaseHTTPRequestHandler):
         summary = decision["summary"]
         self._stream_start()
         started = True
-        given_tool = tools.offered(settings, model, engine.bitnet_model(model))
-        offered = tools.text_tokens() if given_tool else 0
+        definitions = tools.available(settings, model, engine.bitnet_model(model), self._editor, self._editor_workspace)
+        allowed_tools = {tool["function"]["name"] for tool in definitions}
+        offered = tools.text_tokens(definitions) if definitions else 0
         self._stream_line({"hikarilm": "context", **room, "tokens": decision["tokens"] + offered,
                            "threshold": decision["threshold"]})
         if ruled_by:
@@ -455,7 +494,7 @@ class Handler(BaseHTTPRequestHandler):
             # Thinking takes context too: never more than is left after the prompt and the reply.
             left = num_ctx - context.estimate_messages(sent) - documents.reply_room(num_ctx)
             budget_tokens = max(256, min(budget_tokens or left, left))
-        offer = {"tools": tools.TOOLS, "tools_text": tools.AS_TEXT} if given_tool else None
+        offer = {"tools": definitions, "tools_text": tools.prompt(definitions)} if definitions else None
         asked, answers, seen = sent, [], set()
         while True:
             try:
@@ -466,7 +505,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._stream_line({"error": str(error)})
                 return
             router.commit(model)
-            watch = tools.CallWatch() if given_tool else None
+            watch = tools.CallWatch() if definitions else None
             thought = self._stream_reply(response, budget_tokens, watch)
             if getattr(self, "_gone", False) or not (watch and watch.call):
                 break
@@ -483,12 +522,19 @@ class Handler(BaseHTTPRequestHandler):
                 sent, offer = tools.answer_from(asked, answers), None
                 continue
             seen.add(key)
-            # The model wrote code: run it, and it goes on from the output. The page shows
-            # the code while it runs, which can take up to python_tool.SECONDS.
-            code = watch.call.get("code") or ""
-            if not self._stream_line({"hikarilm": "tool_start", "name": "python", "code": code}):
+            # Show the call while it runs, then give the model the result.
+            call = watch.call
+            name = call["name"]
+            code = call.get("code") or ""
+            if not self._stream_line({"hikarilm": "tool_start", "name": name, "code": code}):
                 return
-            answer = tools.run(watch.call)
+            if name not in allowed_tools or call.get("error"):
+                answer = {"output": "", "error": call.get("error") or "This tool is unavailable in this chat."}
+            elif name in tools.WORKSPACE_NAMES:
+                answer = self._workspace_tool(call)
+            else:
+                answer = tools.run(call)
+            answer.update(name=name, code=code)
             answers.append(answer)
             # Not "error": that ends the reply on the page.
             shown = {("tool_error" if field == "error" else field): value for field, value in answer.items()}
@@ -1183,6 +1229,8 @@ class Handler(BaseHTTPRequestHandler):
         question = payload.get("question")
         self._question = question if isinstance(question, str) else cleaned[-1]["content"]
         self._rules = payload.get("rules")
+        self._editor = payload.get("editor") is True
+        self._editor_workspace = self._editor and payload.get("editor_workspace") is True
         return model.strip(), cleaned, keep_alive.strip()
 
     def _send_json(self, payload: dict, status: int = 200) -> None:
