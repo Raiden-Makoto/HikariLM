@@ -7,12 +7,15 @@ import { clearRewrite } from "./models.js";
 import { saveChat } from "./chat-list.js";
 import { deleteChat } from "./chats.js";
 import { renderLog } from "./turns.js";
+import { attempts } from "./responses.js";
 
 // Drop messages from `index` on. Pictures they made are deleted from the helper too.
 async function dropFrom(index, count = state.messages.length - index) {
   const gone = state.messages.splice(index, count);
   for (const message of gone) {
-    if (message.picture?.id) fetch("/api/images/" + message.picture.id, { method: "DELETE" }).catch(() => {});
+    for (const version of attempts(message)) {
+      if (version.picture?.id) fetch("/api/images/" + version.picture.id, { method: "DELETE" }).catch(() => {});
+    }
   }
   if (state.messages.length) {
     renderLog();

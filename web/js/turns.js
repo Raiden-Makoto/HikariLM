@@ -73,7 +73,7 @@ export function addTurn(role, text, thought, files, message, question) {
     if (!message?.incomplete) updateApply(answer, question);
     if (message) addListenButton(block, message);
   }
-  if (role === "assistant" && message && !message.picture) addResponseActions(block, message);
+  if (role === "assistant" && message) addResponseActions(block, message);
   log.append(block);
   scrollLog();
   return { block, thinking, thought: view, calls, answer };
@@ -96,9 +96,11 @@ export function addResponseActions(block, message) {
     return control;
   };
   const select = async (at) => {
-    if (state.activeRequest || state.messages.at(-1) !== message || at < 0 || at >= versions.length) return;
+    const position = state.messages.indexOf(message);
+    if (state.activeRequest || position < 0 || (!message.picture && position !== state.messages.length - 1) ||
+        at < 0 || at >= versions.length) return;
     stopListening();
-    state.messages[state.messages.length - 1] = chooseResponse(versions, at);
+    state.messages[position] = chooseResponse(versions, at);
     state.lastContext = null;
     renderLog();
     await saveChat();
@@ -113,15 +115,15 @@ export function addResponseActions(block, message) {
     next.dataset.unavailable = String(index === versions.length - 1);
   }
   const left = MAX_REGENERATIONS + 1 - versions.length;
-  const retry = button("Regenerate", left ? `${left} regenerations remaining` : "Regeneration limit reached",
-    () => regenerate(message, block));
+  const retry = button(message.picture ? "Vary" : "Regenerate", left ? `${left} regenerations remaining` : "Regeneration limit reached",
+    () => message.picture ? varyPicture(message, block.querySelector("figure.picture")) : regenerate(message, block));
   retry.dataset.unavailable = String(!left);
   block.append(row);
   syncResponseActions(row);
 }
 
 function syncResponseActions(row, busy = Boolean(state.activeRequest)) {
-  row.hidden = state.messages.at(-1) !== row.message || state.messages.at(-2)?.role !== "user";
+  row.hidden = !row.message.picture && (state.messages.at(-1) !== row.message || state.messages.at(-2)?.role !== "user");
   for (const button of row.querySelectorAll("button")) button.disabled = busy || button.dataset.unavailable === "true";
 }
 
@@ -273,13 +275,7 @@ export function pictureFigure(message) {
   download.href = img.src;
   download.download = "hikarilm-" + record.id + ".png";
   download.textContent = "Download";
-  const vary = document.createElement("button");
-  vary.type = "button";
-  vary.className = "choice";
-  vary.textContent = "Vary";
-  vary.title = "Same prompt with a new seed. The new picture replaces this one.";
-  vary.addEventListener("click", () => varyPicture(message, figure));
-  actions.append(download, vary);
+  actions.append(download);
   figure.append(img, caption);
   if (record.request) {
     const drawn = document.createElement("details");

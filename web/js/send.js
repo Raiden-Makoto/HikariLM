@@ -7,7 +7,7 @@ import { workspaceTool } from "./workspace-tools.js";
 import { notify } from "./text-files.js";
 import { finishMarkdown, showThought, streamMarkdown } from "./markdown.js";
 import { addListenButton, readWhenDone, stopListening } from "./listen.js";
-import { addResponseActions, addTurn, pictureFigure, renderLog, setBusy, showToolCall, updateApply } from "./turns.js";
+import { addResponseActions, addTurn, renderLog, setBusy, showToolCall, updateApply } from "./turns.js";
 import { attempts, chooseResponse, MAX_REGENERATIONS } from "./responses.js";
 import {
   changeTarget, clearRewrite, inCodeView, isPictureModel, isVision, loadModels, modelLabel, pictureLabel, pictureSeed,
@@ -748,9 +748,10 @@ async function drawPicture(prompt, model, request) {
 }
 
 // Vary keeps the prompt, size, steps and reference pictures and draws with a new seed.
-// The new picture takes the old one's place, and the old file is deleted.
+// Keep each successful variation in the response's version history.
 export async function varyPicture(message, figure) {
-  if (state.activeRequest) return;
+  const position = state.messages.indexOf(message);
+  if (state.activeRequest || position < 0 || !figure || attempts(message).length > MAX_REGENERATIONS) return;
   const old = message.picture;
   if (!isPictureModel(old.model)) {
     notify(pictureLabel(old.model) + " is not set up for pictures any more, so this one cannot be varied.");
@@ -758,7 +759,7 @@ export async function varyPicture(message, figure) {
   }
   // The references are in the message that asked for the picture. Chats are saved
   // without their pictures, so after a reload they are gone.
-  const asked = state.messages[state.messages.indexOf(message) - 1];
+  const asked = state.messages[position - 1];
   const pictures = (asked?.files || []).filter((file) => file.image).map((file) => file.image);
   if ((old.references || []).length && pictures.length !== old.references.length) {
     notify("This picture was drawn from reference pictures, which are not kept after a reload. " +
@@ -795,10 +796,10 @@ export async function varyPicture(message, figure) {
     line.remove();
   }
   if (record) {
-    message.picture = record;
-    figure.replaceWith(pictureFigure(message));
+    const versions = [...attempts(message), { role: "assistant", content: "", model: old.model, picture: record }];
+    state.messages[position] = chooseResponse(versions, versions.length - 1);
+    renderLog();
     await saveChat();
-    fetch("/api/images/" + old.id, { method: "DELETE" }).catch(() => {});
   }
   refreshState().catch(() => {});
 }

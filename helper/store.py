@@ -81,8 +81,15 @@ def _keys_in(messages: list) -> set[str]:
         for item in message.get("files") or []:
             if isinstance(item, dict) and isinstance(item.get("key"), str):
                 keys.add(item["key"])
-        keys.update((message.get("picture") or {}).get("references") or [])
+        for picture in _pictures(message):
+            keys.update(picture.get("references") or [])
     return keys
+
+
+def _pictures(message: dict):
+    for version in [message, *(message.get("alternatives") or [])]:
+        if isinstance(version, dict) and isinstance(version.get("picture"), dict):
+            yield version["picture"]
 
 
 def attached_keys(chat_id: str) -> set[str]:
@@ -141,10 +148,10 @@ def clean_messages(messages, *, include_alternatives: bool = True) -> list[dict]
         if calls and role == "assistant":
             entry["tools"] = calls
         alternatives = message.get("alternatives")
-        if include_alternatives and role == "assistant" and not picture and isinstance(alternatives, list):
+        if include_alternatives and role == "assistant" and isinstance(alternatives, list):
             versions = [item for item in alternatives[:3] if isinstance(item, dict)
                         and item.get("role") == "assistant" and isinstance(item.get("content"), str)
-                        and not item.get("picture")]
+                        and bool(clean_picture(item.get("picture"))) == bool(picture)]
             if versions:
                 entry["alternatives"] = clean_messages(versions, include_alternatives=False)
                 index = message.get("responseIndex", len(versions))
@@ -211,6 +218,11 @@ def clean_picture(value) -> dict:
         kept["references"] = references[:4]
     if isinstance(value.get("changed"), str) and PICTURE_ID.match(value["changed"]):
         kept["changed"] = value["changed"]
+    lora = value.get("lora")
+    if isinstance(lora, dict) and isinstance(lora.get("id"), str):
+        kept["lora"] = {key: lora[key][:200] for key in ("id", "label", "trigger") if isinstance(lora.get(key), str)}
+        if isinstance(lora.get("strength"), (int, float)) and not isinstance(lora["strength"], bool):
+            kept["lora"]["strength"] = lora["strength"]
     return kept
 
 
@@ -220,7 +232,7 @@ def picture_ids(chat_id: str) -> list[str]:
         messages = load(chat_id).get("messages") or []
     except (FileNotFoundError, ValueError, OSError):
         return []
-    return [m["picture"]["id"] for m in messages if isinstance(m.get("picture"), dict) and "id" in m["picture"]]
+    return list(dict.fromkeys(picture["id"] for message in messages for picture in _pictures(message) if "id" in picture))
 
 
 MAX_SUMMARY = 20_000
