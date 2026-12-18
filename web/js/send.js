@@ -6,8 +6,9 @@ import { editor } from "./files.js";
 import { workspaceTool } from "./workspace-tools.js";
 import { notify } from "./text-files.js";
 import { finishMarkdown, showThought, streamMarkdown } from "./markdown.js";
-import { addListenButton, readWhenDone } from "./listen.js";
-import { addTurn, pictureFigure, setBusy, showToolCall, updateApply } from "./turns.js";
+import { addListenButton, readWhenDone, stopListening } from "./listen.js";
+import { addResponseActions, addTurn, pictureFigure, renderLog, setBusy, showToolCall, updateApply } from "./turns.js";
+import { attempts, chooseResponse, MAX_REGENERATIONS } from "./responses.js";
 import {
   changeTarget, clearRewrite, inCodeView, isPictureModel, isVision, loadModels, modelLabel, pictureLabel, pictureSeed,
   pictureSize, pictureSteps, refreshState, rewriteModel, taggerModel, updateChangeNote, visionModel,
@@ -102,23 +103,36 @@ async function withProjectFiles(files, content, project) {
   }
 }
 
-async function send() {
-  const content = messageBox.value.trim();
+export function regenerate(message, block) {
+  if (state.activeRequest || state.messages.at(-1) !== message || message.picture ||
+      attempts(message).length > MAX_REGENERATIONS) return;
+  const asked = state.messages.at(-2);
+  if (asked?.role !== "user") return;
+  if (asked.files?.some(file => file.kind === "image" && !file.image)) {
+    notify("The original picture is no longer attached. Edit the question and attach it again.");
+    return;
+  }
+  return send({ message, block, asked });
+}
+
+async function send(retry = null) {
+  const content = retry ? retry.asked.content : messageBox.value.trim();
   if (!content || state.activeRequest || gathering) return;
-  const model = modelSelect.value;
+  const model = retry?.message.model || modelSelect.value;
   if (!model) {
     loadModels();
     return;
   }
-  if (isPictureModel(model)) return sendPicture(content, model);
-  if (inCodeView() && state.attached.some((file) => file.image)) {
+  if (isPictureModel(model)) return retry ? undefined : sendPicture(content, model);
+  const attachments = retry ? retry.asked.files || [] : state.attached;
+  if (inCodeView() && attachments.some((file) => file.image)) {
     notify("The code editor cannot send pictures. Remove the picture, or use the Chat tab.");
     return;
   }
   // A model that cannot see (Qwen, R1) is given the picture as text: a
   // vision model writes it down first, once, and that text goes with the message.
   let describer = "";
-  if (state.attached.some((file) => file.image) && !isVision(model)) {
+  if (attachments.some((file) => file.image) && !isVision(model)) {
     describer = visionModel();
     if (!describer) {
       notify("Pictures need a model that can read them, such as Gemma 3 or Qwen2.5-VL. Remove the picture or download one.");
@@ -135,10 +149,12 @@ async function send() {
   } : null;
   let outcome = "";
   let failure = "";
-  const files = state.attached;
-  state.attached = [];
-  renderChips();
-  if (project) {
+  const files = attachments;
+  if (!retry) {
+    state.attached = [];
+    renderChips();
+  }
+  if (project && !retry) {
     // Reading the files takes a moment; a second Enter meanwhile must not send it again.
     gathering = true;
     try {
@@ -148,12 +164,21 @@ async function send() {
     }
   }
   if (thisChat !== state.chatId) return;
-  const asked = { role: "user", content, files: files.length ? files : undefined };
-  state.messages.push(asked);
-  const sent = addTurn("user", content, "", files, asked);
-  messageBox.value = "";
-  messageBox.style.height = "";
-  dropDraft(draftOwner);
+  const asked = retry?.asked || { role: "user", content, files: files.length ? files : undefined };
+  let sent;
+  if (retry) {
+    stopListening();
+    sent = { block: retry.block.previousElementSibling };
+    for (const note of sent.block.querySelectorAll(".used-notes")) note.remove();
+    state.messages.pop();
+    retry.block.remove();
+  } else {
+    state.messages.push(asked);
+    sent = addTurn("user", content, "", files, asked);
+    messageBox.value = "";
+    messageBox.style.height = "";
+    dropDraft(draftOwner);
+  }
   let restored = false;
   const reply = addTurn("assistant", "");
   setBusy(true);
@@ -171,6 +196,7 @@ async function send() {
   const calls = [];
   let running = null;
   let proposal;
+  const priorContext = state.lastContext;
   const thinkSeconds = () => (thinkStart ? ((thinkEnd || Date.now()) - thinkStart) / 1000 : null);
   const drawThought = () => showThought(reply.thought, thought,
     { seconds: thinkSeconds(), live: Boolean(thinkStart && !thinkEnd), cut: thinkingCut });
@@ -374,14 +400,14 @@ async function send() {
       }
     }
     if (!answer && !thought) {
-      state.messages.pop();
+      if (!retry) state.messages.pop();
       outcome = "failed";
       failure = "The model sent no reply.";
     } else {
       outcome = "done";
     }
   } catch (error) {
-    if (error.name === "AbortError" && !answer && !thought) {
+    if (!retry && error.name === "AbortError" && !answer && !thought) {
       sent.block.remove();
       reply.block.remove();
       messageBox.value = content;
@@ -402,7 +428,7 @@ async function send() {
         reply.answer.textContent = plainError(error.message);
       }
     }
-    if (!answer && !thought) state.messages.pop();
+    if (!retry && !answer && !thought) state.messages.pop();
   } finally {
     clearInterval(thinkClock);
     if (thinkStart && !thinkEnd) thinkEnd = Date.now();
@@ -411,17 +437,27 @@ async function send() {
     if (answer || thought) {
       const incomplete = !replyFinished || outcome !== "done";
       if (answer && !incomplete) updateApply(reply.answer, { text: content, files });
-      const message = {
+      let message = {
         role: "assistant", content: answer, thinking: thought || undefined, model, usage,
         incomplete: incomplete || undefined,
         thoughtSeconds: thought ? Math.round(thinkSeconds()) : undefined, thinkingCut: thinkingCut || undefined,
         tools: calls.length ? calls : undefined,
       };
+      if (retry) {
+        const versions = [...attempts(retry.message), message];
+        message = chooseResponse(versions, versions.length - 1);
+      }
       state.messages.push(message);
       if (answer && outcome === "done") readWhenDone(addListenButton(reply.block, message), message);
       else if (answer) addListenButton(reply.block, message);
+      addResponseActions(reply.block, message);
       if (usage && state.lastContext) state.lastContext.used = usage.prompt_eval_count + usage.eval_count;
       saved = true;
+    } else if (retry) {
+      state.messages.push(retry.message);
+      state.lastContext = priorContext;
+      renderLog();
+      if (failure) notify(failure);
     }
     state.activeRequest = null;
     if (state.messages.length === 0) state.chatId = null;

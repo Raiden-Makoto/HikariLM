@@ -4,11 +4,12 @@ import { log, messageBox, modelSelect, scrollLog, sendButton, showEmpty, sidebar
 import { attachButton } from "./attachments.js";
 import { renderMarkdown, showThought, splitStrayThinking } from "./markdown.js";
 import { pictureLabel, pictureSeed, pictureSize, pictureSteps, pictureToggle, updateChangeNote } from "./models.js";
-import { closeMenu } from "./chat-list.js";
-import { varyPicture } from "./send.js";
+import { closeMenu, saveChat } from "./chat-list.js";
+import { regenerate, varyPicture } from "./send.js";
 import { applyAll, applyOne, syncApplyButtons } from "./apply.js";
 import { deletePrompt, editPrompt } from "./prompt-actions.js";
-import { addListenButton } from "./listen.js";
+import { addListenButton, stopListening } from "./listen.js";
+import { attempts, chooseResponse, MAX_REGENERATIONS } from "./responses.js";
 
 export function addTurn(role, text, thought, files, message, question) {
   if (role === "assistant" && text) ({ text, thought } = splitStrayThinking(text, thought));
@@ -72,9 +73,56 @@ export function addTurn(role, text, thought, files, message, question) {
     if (!message?.incomplete) updateApply(answer, question);
     if (message) addListenButton(block, message);
   }
+  if (role === "assistant" && message && !message.picture) addResponseActions(block, message);
   log.append(block);
   scrollLog();
   return { block, thinking, thought: view, calls, answer };
+}
+
+export function addResponseActions(block, message) {
+  const row = document.createElement("div");
+  row.className = "response-actions";
+  row.message = message;
+  const versions = attempts(message);
+  const index = message.responseIndex || 0;
+  const button = (label, title, action) => {
+    const control = document.createElement("button");
+    control.type = "button";
+    control.textContent = label;
+    control.title = title;
+    control.setAttribute("aria-label", title);
+    control.addEventListener("click", action);
+    row.append(control);
+    return control;
+  };
+  const select = async (at) => {
+    if (state.activeRequest || state.messages.at(-1) !== message || at < 0 || at >= versions.length) return;
+    stopListening();
+    state.messages[state.messages.length - 1] = chooseResponse(versions, at);
+    state.lastContext = null;
+    renderLog();
+    await saveChat();
+  };
+  if (versions.length > 1) {
+    const previous = button("‹", "Previous response", () => select(index - 1));
+    previous.dataset.unavailable = String(index === 0);
+    const count = document.createElement("span");
+    count.textContent = `${index + 1} / ${versions.length}`;
+    row.append(count);
+    const next = button("›", "Next response", () => select(index + 1));
+    next.dataset.unavailable = String(index === versions.length - 1);
+  }
+  const left = MAX_REGENERATIONS + 1 - versions.length;
+  const retry = button("Regenerate", left ? `${left} regenerations remaining` : "Regeneration limit reached",
+    () => regenerate(message, block));
+  retry.dataset.unavailable = String(!left);
+  block.append(row);
+  syncResponseActions(row);
+}
+
+function syncResponseActions(row, busy = Boolean(state.activeRequest)) {
+  row.hidden = state.messages.at(-1) !== row.message || state.messages.at(-2)?.role !== "user";
+  for (const button of row.querySelectorAll("button")) button.disabled = busy || button.dataset.unavailable === "true";
 }
 
 const SHORT = 40;
@@ -261,5 +309,6 @@ export function setBusy(busy) {
   modelSelect.disabled = busy || !modelSelect.value;
   for (const input of [pictureSize, pictureSeed, pictureSteps, pictureToggle]) input.disabled = busy;
   sidebar.toggleAttribute("inert", busy);
+  for (const row of log.querySelectorAll(".response-actions")) syncResponseActions(row, busy);
   document.dispatchEvent(new Event("busychange"));
 }

@@ -100,7 +100,7 @@ def attached_keys_everywhere() -> set[str]:
     return keys
 
 
-def clean_messages(messages) -> list[dict]:
+def clean_messages(messages, *, include_alternatives: bool = True) -> list[dict]:
     if not isinstance(messages, list) or not messages:
         raise ValueError("messages are required")
     cleaned = []
@@ -140,6 +140,15 @@ def clean_messages(messages) -> list[dict]:
         calls = clean_tool_calls(message.get("tools"))
         if calls and role == "assistant":
             entry["tools"] = calls
+        alternatives = message.get("alternatives")
+        if include_alternatives and role == "assistant" and not picture and isinstance(alternatives, list):
+            versions = [item for item in alternatives[:3] if isinstance(item, dict)
+                        and item.get("role") == "assistant" and isinstance(item.get("content"), str)
+                        and not item.get("picture")]
+            if versions:
+                entry["alternatives"] = clean_messages(versions, include_alternatives=False)
+                index = message.get("responseIndex", len(versions))
+                entry["responseIndex"] = min(max(index, 0), len(versions)) if type(index) is int else len(versions)
         cleaned.append(entry)
     return cleaned
 

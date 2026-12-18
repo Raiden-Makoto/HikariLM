@@ -85,6 +85,11 @@ h1 {
 .prompt-actions button { padding: 0.1rem 0.45rem; border: 0; border-radius: 6px; background: transparent; color: rgba(255, 255, 255, 0.75); font: inherit; font-size: 0.75rem; cursor: pointer; }
 .prompt-actions button:hover, .prompt-actions button:focus-visible { background: rgba(255, 255, 255, 0.18); color: #fff; }
 .turn.user:not(:hover):not(:focus-within) .prompt-actions:not(.prompt-edit .prompt-actions) { opacity: 0.55; }
+.response-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; margin-top: 0.35rem; font-size: 0.75rem; }
+.response-actions[hidden] { display: none; }
+.response-actions button { padding: 0.1rem 0.45rem; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.response-actions button:not(:disabled):hover, .response-actions button:focus-visible { background: rgba(255, 255, 255, 0.18); }
+.response-actions button:disabled { opacity: 0.5; cursor: default; }
 .answer-actions { display: flex; gap: 0.25rem; margin-top: 0.3rem; }
 .answer-actions:not(:has(button:not([hidden]))) { display: none; }
 .answer-actions button, #voice-sample { padding: 0.15rem 0.5rem; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 0.78rem; cursor: pointer; }
